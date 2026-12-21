@@ -77,6 +77,17 @@ def find(items, name: str):
     return None
 
 
+def ensure_marts_dataset(marts_dataset: str) -> None:
+    """Metabase refuses a BigQuery connection whose dataset filter matches nothing, so create
+    the (still empty) marts dataset now; dbt fills it on the first Airflow run."""
+    from google.cloud import bigquery
+
+    project = os.environ["GCP_PROJECT_ID"]
+    dataset = bigquery.Dataset(f"{project}.{marts_dataset}")
+    dataset.location = os.environ.get("BQ_LOCATION", "asia-southeast2")
+    bigquery.Client(project=project).create_dataset(dataset, exists_ok=True)
+
+
 def bigquery_database(session: requests.Session, marts_dataset: str) -> int:
     databases = api(session, "GET", "/database")
     databases = databases.get("data", databases) if isinstance(databases, dict) else databases
@@ -88,6 +99,7 @@ def bigquery_database(session: requests.Session, marts_dataset: str) -> int:
     key_path = Path(os.environ["GOOGLE_APPLICATION_CREDENTIALS"])
     if not key_path.exists():
         raise RuntimeError(f"no service account key at {key_path}: see keys/README.md")
+    ensure_marts_dataset(marts_dataset)
     database = api(session, "POST", "/database", json={
         "engine": "bigquery-cloud-sdk",
         "name": DATABASE_NAME,
