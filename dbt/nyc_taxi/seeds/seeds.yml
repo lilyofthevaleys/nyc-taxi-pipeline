@@ -1,0 +1,40 @@
+version: 2
+
+seeds:
+  - name: storm_events
+    description: >
+      The two snowstorms of the assignment (25 January and 22-23 February 2026).
+      tests/assert_storm_days_have_snow.sql checks them against the weather data.
+    config:
+      column_types:
+        storm_id: int64
+        start_date: date
+        end_date: date
+    columns:
+      - name: storm_id
+        data_tests: [unique, not_null]
+
+  - name: us_holidays
+    description: >
+      US federal holidays in the period. Holidays are left out of the "normal day" baseline,
+      because fewer people commute on them.
+    config:
+      column_types:
+        holiday_date: date
+    columns:
+      - name: holiday_date
+        data_tests: [unique, not_null]
+
+  - name: payment_types
+    description: payment_type codes from the TLC data dictionary (yellow taxi, 5 November 2026).
+    config:
+      column_types:
+        payment_type_id: int64
+        is_tip_recorded: boolean
+    columns:
+      - name: payment_type_id
+        data_tests: [unique, not_null]
+      - name: is_tip_recorded
+        description: >
+          tip_amount is only filled in for credit card tips; cash tips are not recorded
+          (data dictionary). Only these trips can be used for an average tip.

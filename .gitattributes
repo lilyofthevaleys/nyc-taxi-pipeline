@@ -1,0 +1,4 @@
+# keep LF line endings on every OS, so the containers can run the files from a Windows clone
+* text=auto eol=lf
+*.png binary
+*.jpg binary

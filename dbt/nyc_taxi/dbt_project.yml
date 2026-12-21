@@ -1,0 +1,46 @@
+name: nyc_taxi
+version: "1.0.0"
+profile: nyc_taxi
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+analysis-paths: ["analyses"]
+macro-paths: ["macros"]
+
+clean-targets: ["target", "logs"]
+
+vars:
+  # package 2: January and February 2026
+  period_start: "2026-01-01"
+  period_end: "2026-02-28"
+  # the days an incremental run rebuilds. Airflow passes them for each run; without them
+  # (e.g. dbt build in your own shell) dbt rebuilds the whole period.
+  from_date: "2026-01-01"
+  to_date: "2026-02-28"
+  # a trip is used for speed only if it lasts 1 minute to 3 hours and averages 1 to 80 mph
+  speed_min_seconds: 60
+  speed_max_seconds: 10800
+  speed_min_mph: 1
+  speed_max_mph: 80
+  # storms: the days after a storm that are not used for the "normal" baseline
+  storm_window_days: 7
+  # a day is "back to normal" when trips, speed and revenue are all within this many percent
+  # of the same weekday on normal days
+  recovery_threshold_pct: 10
+  # snowfall (cm per hour) that makes an hour "light", "moderate" or "heavy" snow
+  snow_moderate_cm_per_hour: 0.5
+  snow_heavy_cm_per_hour: 1.5
+
+seeds:
+  nyc_taxi:
+    +schema: seeds
+
+models:
+  nyc_taxi:
+    staging:
+      +schema: staging
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table

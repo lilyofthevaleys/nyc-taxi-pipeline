@@ -1,0 +1,199 @@
+# Everything the pipeline needs, in one file:
+#   docker compose up -d --build
+#
+#   Airflow   http://localhost:8080   (user and password from .env, default airflow / airflow)
+#   Metabase  http://localhost:3000   (user and password from .env)
+#
+# Based on the course's week-9/week-11 Airflow file (LocalExecutor, no Celery or Redis)
+# and the week-14 Metabase file. For a laptop only: the secrets below are not safe for a server.
+name: nyc-taxi
+
+x-airflow-common: &airflow-common
+  build:
+    context: docker
+    dockerfile: airflow-dbt.Dockerfile
+  image: nyc-taxi-airflow-dbt:3.0.1
+  user: "${AIRFLOW_UID:-50000}:0"
+  env_file: .env
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    # every Airflow container must use the same two secrets, or tasks fail with "Invalid auth token"
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-local-nyc-taxi-jwt-secret}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_SECRET_KEY:-local-nyc-taxi-secret-key}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "30"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # small laptops: one API worker and few parallel tasks keep Airflow around 2 GB
+    AIRFLOW__API__WORKERS: "1"
+    AIRFLOW__CORE__PARALLELISM: "4"
+    # the loaders in ingestion/ are imported by the Dag
+    PYTHONPATH: /opt/project
+    # dbt: project, profile and key, all inside the container
+    DBT_PROJECT_DIR: /opt/project/dbt/nyc_taxi
+    DBT_PROFILES_DIR: /opt/project/dbt/nyc_taxi
+    GOOGLE_APPLICATION_CREDENTIALS: /opt/project/keys/service-account.json
+    DBT_USE_COLORS: "false"
+    PYTHONWARNINGS: ignore::FutureWarning
+    # the downloaded Parquet files are kept in a Docker volume, never in git
+    TAXI_DATA_DIR: /opt/airflow/data
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - .:/opt/project
+    - airflow-logs:/opt/airflow/logs
+    - taxi-data:/opt/airflow/data
+  depends_on: &airflow-common-depends-on
+    airflow-db:
+      condition: service_healthy
+
+services:
+  # Airflow's own database: Dag runs, task states, users
+  airflow-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db-volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+
+  # runs once: creates Airflow's tables and the admin user, and gives the data volume
+  # to the Airflow user, then exits
+  airflow-init:
+    <<: *airflow-common
+    user: "0:0"
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mkdir -p /opt/airflow/data
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/data /opt/airflow/logs
+        exec /entrypoint airflow version
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-airflow}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-airflow}
+
+  # the web UI and the REST API
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - "${AIRFLOW_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  # decides which task runs when; with the LocalExecutor it also runs the tasks
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  # reads the Dag files and stores the Dags in the database
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  # Metabase's own database: users, the BigQuery connection, questions, dashboards
+  metabase-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: metabase
+      POSTGRES_PASSWORD: metabase
+      POSTGRES_DB: metabase
+    volumes:
+      - metabase-db-volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "metabase"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+
+  metabase:
+    image: metabase/metabase:v0.64.9.3
+    ports:
+      - "${METABASE_PORT:-3000}:3000"
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: metabase
+      MB_DB_PORT: 5432
+      MB_DB_USER: metabase
+      MB_DB_PASS: metabase
+      MB_DB_HOST: metabase-db
+      # keep Metabase (Java) under 1 GB of memory, so it fits next to Airflow
+      JAVA_OPTS: -Xmx768m
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail -s http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    depends_on:
+      metabase-db:
+        condition: service_healthy
+
+  # runs once after Metabase is up: creates the admin user, the BigQuery connection and
+  # the dashboard (metabase/setup_metabase.py). Running it again changes nothing.
+  metabase-setup:
+    <<: *airflow-common
+    entrypoint: python
+    command: /opt/project/metabase/setup_metabase.py
+    restart: "no"
+    depends_on:
+      metabase:
+        condition: service_healthy
+
+  # dbt docs (lineage graph) at http://localhost:8081, only when you ask for it:
+  #   docker compose --profile docs up dbt-docs
+  dbt-docs:
+    <<: *airflow-common
+    profiles: ["docs"]
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - cd /opt/project/dbt/nyc_taxi && dbt docs generate --target-path target/docs && dbt docs serve --target-path target/docs --host 0.0.0.0 --port 8081
+    ports:
+      - "${DBT_DOCS_PORT:-8081}:8081"
+
+volumes:
+  airflow-db-volume:
+  metabase-db-volume:
+  airflow-logs:
+  taxi-data:

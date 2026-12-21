@@ -1,0 +1,30 @@
+# secrets: never commit these
+.env
+keys/*
+!keys/README.md
+*.json.key
+service-account*.json
+
+# downloaded data (the pipeline downloads it again)
+data/
+*.parquet
+*.csv.part
+
+# dbt
+dbt/nyc_taxi/target/
+dbt/nyc_taxi/logs/
+dbt/nyc_taxi/dbt_packages/
+dbt/nyc_taxi/.user.yml
+logs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# editors and OS
+.DS_Store
+.idea/
+.vscode/

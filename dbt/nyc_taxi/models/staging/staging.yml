@@ -1,0 +1,79 @@
+version: 2
+
+# Tests on the incremental table only look at the days this run rebuilt (config: where),
+# so a daily run doesn't read the whole table again.
+
+models:
+  - name: stg_yellow_trips
+    description: >
+      One row per trip, January-February 2026. Corrections are added to their trip, refunded
+      trips and trips that end before they start are removed. See README section 7.
+    columns:
+      - name: trip_key
+        description: md5 of vendor, pickup time, drop-off time, pickup zone and drop-off zone
+        data_tests:
+          - not_null:
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+          - unique:
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: pickup_date
+        description: the New York date of the pickup; the table is partitioned by it
+        data_tests:
+          - not_null:
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: payment_type_id
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4, 5, 6]
+                quote: false
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: total_amount
+        description: what the trip earned after its corrections, always above 0
+      - name: passenger_count
+        description: empty for Flex Fare trips (payment_type 0); never guessed
+      - name: is_tip_recorded
+        description: true for credit card trips, the only ones with a recorded tip
+      - name: is_valid_for_speed
+        description: >
+          the trip has a distance above 0, lasts 1 minute to 3 hours and averages 1 to 80 mph
+      - name: speed_mph
+        description: distance / duration, only when is_valid_for_speed
+      - name: source_rows
+        description: how many raw rows were added up into this trip (1 for most trips)
+      - name: correction_rows
+        description: how many of them had a negative total
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "dropoff_datetime >= pickup_datetime and total_amount > 0"
+          config:
+            where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - expression_is_true:
+          arguments:
+            expression: "pickup_date between date('{{ var('period_start') }}') and date('{{ var('period_end') }}')"
+          config:
+            where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+
+  - name: stg_weather_hourly
+    description: One row per hour of weather at Central Park, New York time.
+    columns:
+      - name: weather_hour
+        data_tests: [unique, not_null]
+      - name: snowfall_cm
+        description: new snow in this hour, in cm
+        data_tests: [not_null]
+      - name: snow_depth_cm
+        description: snow on the ground at the end of the hour, in cm
+
+  - name: stg_taxi_zones
+    description: The 265 taxi zones and their borough.
+    columns:
+      - name: location_id
+        data_tests: [unique, not_null]
+      - name: borough
+        data_tests: [not_null]

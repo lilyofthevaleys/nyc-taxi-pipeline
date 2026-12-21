@@ -1,0 +1,347 @@
+# 1. NYC Taxi Data Pipeline: what snowstorms do to yellow taxis
+
+**Data Engineering final project (ALP), Universitas Ciputra, 2026/1**
+**Package 2:** January–February 2026, second source **B. Hourly weather** (Open-Meteo)
+
+| Member | Student ID | Main part |
+|--------|------------|-----------|
+| TODO name | TODO | TODO e.g. ingestion and Airflow |
+| TODO name | TODO | TODO e.g. staging and data problems |
+| TODO name | TODO | TODO e.g. star schema and marts |
+| TODO name | TODO | TODO e.g. dashboard and answers |
+| TODO name | TODO | TODO |
+
+---
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+    subgraph sources[Sources]
+        T[TLC yellow taxi<br/>Parquet, 1 file per month]
+        Z[taxi_zone_lookup.csv]
+        W[Open-Meteo archive API<br/>hourly weather]
+    end
+
+    subgraph airflow[Airflow 3.0.1 in Docker: Dag nyc_taxi_pipeline, 1 run = 1 day]
+        L1[load_first_month<br/>January, once]
+        L2[load_taxi_day<br/>1 February day]
+        L3[load_weather_day]
+        L4[load_taxi_zones]
+        D[dbt build<br/>seed → staging → dimensions → fact → marts]
+        R[report]
+    end
+
+    subgraph bq[BigQuery]
+        RAW[(nyc_taxi_raw<br/>raw, as received)]
+        STG[(nyc_taxi_staging<br/>clean, typed, tested)]
+        MART[(nyc_taxi_marts<br/>star schema + marts)]
+    end
+
+    MB[Metabase in Docker<br/>dashboard]
+
+    T --> L1 & L2
+    W --> L1 & L3
+    Z --> L4
+    L1 & L2 & L3 & L4 --> RAW
+    RAW --> D --> STG --> MART
+    D --> R
+    MART --> MB
+```
+
+| Stage | What we built | Tool | Where |
+|-------|---------------|------|-------|
+| 1. Source and ingestion | trips (Parquet), zones (CSV), weather (API), one day at a time | Python, Airflow | [`ingestion/`](ingestion), [`dags/nyc_taxi_pipeline.py`](dags/nyc_taxi_pipeline.py) |
+| 2. Storage: raw | raw tables exactly as received, plus `_source_file`, `_pickup_date`, `_loaded_at`; trips partitioned by pickup date | BigQuery | dataset `nyc_taxi_raw` |
+| 3. Transformation | cleaned, typed and tested staging models; the five data problems | dbt | [`dbt/nyc_taxi/models/staging/`](dbt/nyc_taxi/models/staging) |
+| 4. Serving | star schema with incremental `fact_trips`, 4 dimensions, 1 aggregate, 5 marts | dbt | [`dbt/nyc_taxi/models/marts/`](dbt/nyc_taxi/models/marts) |
+| 5. Orchestration | one Dag for the whole day, daily schedule, backfill of February | Airflow | [`dags/`](dags) |
+| 6. Visualization | dashboard with 7 questions, created automatically | Metabase | [`metabase/`](metabase) |
+
+Airflow, dbt and Metabase all run in Docker ([`docker-compose.yml`](docker-compose.yml)). dbt runs inside the
+Airflow image, in its own virtual environment, as in the week-11 lab.
+
+## 3. The questions we answer
+
+1. **Main question (package 2):** Two snowstorms hit the city, on 25 January and 22–23 February 2026.
+   What did each storm do to the number of trips, the speed and the revenue, and how many days did it
+   take to get back to normal?
+2. **Our question 2 (uses the weather):** When it snows, which borough loses the most taxi trips,
+   compared with the same weekday and hour on normal, dry days?
+3. **Our question 3 (uses the weather):** Do riders who pay by card tip a bigger share of the fare when
+   it is snowing, at the same hour of the day?
+
+**What "normal" means.** Every comparison is with the *same weekday* (daily numbers) or the *same weekday
+and hour* (hourly numbers) on normal days: days that are not a US holiday (1 Jan, 19 Jan, 16 Feb) and not
+in a storm window (a storm day up to 7 days after it). A day is *back to normal* when trips, speed and
+revenue are all within 10 % of that baseline. All three settings are dbt variables in
+[`dbt_project.yml`](dbt/nyc_taxi/dbt_project.yml).
+
+## 4. Data
+
+### Source 1: NYC TLC yellow taxi trips
+
+| File | Rows | Link |
+|------|------|------|
+| `yellow_tripdata_2026-01.parquet` | 3,724,889 | https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2026-01.parquet |
+| `yellow_tripdata_2026-02.parquet` | 3,399,866 | https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2026-02.parquet |
+| `taxi_zone_lookup.csv` | 265 | https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv |
+
+Column meanings: [TLC data dictionary for yellow taxis](https://www.nyc.gov/assets/tlc/downloads/pdf/data_dictionary_trip_records_yellow.pdf).
+The pipeline downloads the files itself; they are never committed.
+
+### Source 2: Open-Meteo historical weather (hourly)
+
+`https://archive-api.open-meteo.com/v1/archive` for Central Park (40.7794, −73.9692), one call per day
+(one call for all of January on the first run), with `temperature_2m, precipitation, rain, snowfall,
+snow_depth, weather_code, wind_speed_10m` and `timezone=America/New_York`, because the taxi times are New
+York time. No key needed.
+
+### Star schema
+
+```mermaid
+erDiagram
+    fact_trips }o--|| dim_date : "pickup_date = date_key"
+    fact_trips }o--|| dim_weather_hour : "weather_hour_key"
+    fact_trips }o--|| dim_zone : "pickup_zone_key"
+    fact_trips }o--|| dim_zone : "dropoff_zone_key"
+    fact_trips }o--|| dim_payment_type : "payment_type_key"
+
+    fact_trips {
+        string trip_key PK "md5 of vendor, pickup, drop-off, 2 zones"
+        date pickup_date FK "partition"
+        datetime weather_hour_key FK "pickup hour"
+        int pickup_zone_key FK
+        int dropoff_zone_key FK
+        int payment_type_key FK
+        float trip_distance_miles
+        float duration_minutes
+        float speed_mph
+        numeric fare_amount
+        numeric tip_amount
+        numeric total_amount
+    }
+    dim_date {
+        date date_key PK
+        int day_of_week
+        bool is_holiday
+        bool is_storm_day
+        string storm_name
+    }
+    dim_weather_hour {
+        datetime weather_hour_key PK
+        float temperature_c
+        float snowfall_cm
+        float snow_depth_cm
+        string snow_intensity
+    }
+    dim_zone {
+        int zone_key PK
+        string borough
+        string zone_name
+    }
+    dim_payment_type {
+        int payment_type_key PK
+        string payment_type_name
+        bool is_tip_recorded
+    }
+```
+
+- **Grain of `fact_trips`:** one row per trip. Incremental (`merge` on `trip_key`), partitioned by `pickup_date`.
+- **The two sources meet** in `dim_weather_hour`: each trip points to the weather of the hour it was picked up.
+- **Serving layer:** `agg_trips_hourly` (pickup hour × borough) is incremental too; the five marts read only
+  this small table: `mart_storm_daily`, `mart_storm_summary`, `mart_storm_hourly` (main question),
+  `mart_borough_snow` (question 2), `mart_tips_by_snow` (question 3).
+- **Seeds:** `storm_events.csv` (the two storms), `us_holidays.csv`, `payment_types.csv` (data dictionary codes).
+
+## 5. How to run it, from `git clone` to the dashboard
+
+**You need:** Docker Desktop with at least 6 GB of memory for Docker (Settings → Resources), git, and a
+Google Cloud project with **billing linked** (incremental models and `DELETE` don't work without it).
+
+1. **Clone**
+   ```bash
+   git clone <this repository's URL>
+   cd nyc-taxi-pipeline
+   ```
+2. **Service account key.** In your Google Cloud project create a service account with the roles
+   **BigQuery Data Editor** and **BigQuery Job User**, create a JSON key, and save it as
+   **`keys/service-account.json`** (details in [`keys/README.md`](keys/README.md)). This folder is in
+   `.gitignore`.
+3. **Settings**
+   ```bash
+   cp .env.example .env
+   ```
+   Open `.env` and change **`GCP_PROJECT_ID`** to your project ID. Everything else can stay. If you want
+   another region, change `BQ_LOCATION` (default `asia-southeast2`). On Linux also set `AIRFLOW_UID` to the
+   output of `id -u`.
+4. **Start everything**
+   ```bash
+   docker compose up -d --build
+   ```
+   The first build takes 3–5 minutes. Then check that the services are running:
+   ```bash
+   docker compose ps
+   ```
+   `airflow-db`, `metabase-db`, `metabase` and the three Airflow services must be `(healthy)`;
+   `airflow-init` and `metabase-setup` run once and exit (`Exited (0)`). `docker compose logs metabase-setup`
+   ends with the link to the dashboard.
+5. **Check the connection to BigQuery** (optional but quick):
+   ```bash
+   docker compose exec airflow-scheduler bash -c "cd /opt/project/dbt/nyc_taxi && dbt debug"
+   ```
+   It must end with `All checks passed!`.
+6. **Run the pipeline:** open Airflow at http://localhost:8080 (user `airflow`, password `airflow`),
+   **unpause** `nyc_taxi_pipeline`, then start the backfill of February (next section). The first run
+   also loads all of January, so it takes longer (about 5–10 minutes); the other days take 2–3 minutes each.
+7. **Dashboard:** open Metabase at http://localhost:3000 and log in with `METABASE_ADMIN_EMAIL` /
+   `METABASE_ADMIN_PASSWORD` from `.env` (default `admin@example.com` / `Taxi-Pipeline-2027`).
+   The dashboard **NYC Taxi - Snowstorms 2026 (package 2)** is in the collection *NYC Taxi pipeline*.
+8. **dbt docs and the lineage graph** (optional):
+   ```bash
+   docker compose --profile docs up dbt-docs
+   ```
+   then open http://localhost:8081.
+
+9. **Loader tests** (optional, no BigQuery needed): check that the 28 daily loads plus the rows dated
+   outside February cover every row of the February file exactly once, and that the files match the
+   control numbers:
+   ```bash
+   docker compose run --rm airflow-scheduler python -m pytest /opt/project/tests -q
+   ```
+
+**If something doesn't start**
+
+| Symptom | Fix |
+|---------|-----|
+| `metabase-setup` exited with an error about the key | the key wasn't in `keys/` yet: add it, then `docker compose up -d metabase-setup` |
+| a task fails with `GCP_PROJECT_ID is not set` | `.env` is missing or still has `your-gcp-project-id`; fix it, then `docker compose up -d` |
+| `dbt debug` fails with `Access Denied` | the service account is missing one of the two roles |
+| `Billing has not been enabled` / DML not allowed | link billing to the project (Google Cloud Console → Billing) |
+| Airflow containers keep restarting | give Docker more memory (Settings → Resources, at least 6 GB) |
+
+Stop everything with `docker compose down` (add `-v` to also delete Airflow's and Metabase's databases
+and the downloaded files).
+
+## 6. How to run one day again, and how to backfill
+
+**Backfill February** (one run per day, one at a time):
+```bash
+docker compose exec airflow-scheduler airflow backfill create --dag-id nyc_taxi_pipeline \
+    --from-date 2026-02-01 --to-date 2026-02-28 --max-active-runs 1
+```
+Or in the UI: **Trigger** → **Backfill**, from 2026-02-01 to 2026-02-28, max active runs 1.
+
+**Run one day again:** in the grid, click the run (e.g. 2026-02-15), **Clear** → keep *downstream* → confirm.
+Or from the shell:
+```bash
+docker compose exec airflow-scheduler airflow dags test nyc_taxi_pipeline 2026-02-15
+```
+
+**Why running a day twice gives the same tables**
+
+| Step | How it stays idempotent |
+|------|-------------------------|
+| `load_first_month` | does nothing if `load_manifest` says January is complete; otherwise deletes all rows of the January file, then loads it |
+| `load_taxi_day` | deletes the rows of the February file for that day (and its rows dated outside February), then loads them again |
+| `load_weather_day` | deletes the weather of that day, then loads it again |
+| `load_taxi_zones` | replaces the whole table (`WRITE_TRUNCATE`) |
+| `stg_yellow_trips`, `agg_trips_hourly` | `insert_overwrite`: the day's partitions are replaced |
+| `fact_trips` | `merge` on `unique_key='trip_key'`: an existing trip is updated, not added again |
+
+The `report` task prints the row counts at the end of every run, so you can compare two runs of the same
+day. The same check from the shell, before and after clearing a day:
+```bash
+docker compose exec airflow-scheduler bash -c \
+  "cd /opt/project/dbt/nyc_taxi && dbt show --select rerun_check --vars \"{check_date: '2026-02-15'}\""
+```
+
+**What a daily run reads.** The trip tables are partitioned by pickup date, and each run passes
+`from_date` (the day before) and `to_date` (the day) to dbt. Staging, the fact and the aggregate only read
+and replace those two days; the marts read only the small aggregate. Why the day before: the February file
+contains trips picked up on 31 January (late rows). They arrive with the February 1 run, so that run has to
+rebuild 31 January too.
+
+## 7. Data problems we found, what we decided, and why
+
+All counts below are from our own raw table: `dbt show --select data_problems --limit 50`
+([`analyses/data_problems.sql`](dbt/nyc_taxi/analyses/data_problems.sql)). The code is in
+[`stg_yellow_trips.sql`](dbt/nyc_taxi/models/staging/stg_yellow_trips.sql); each decision is commented there.
+
+| # | Problem | What we found (TODO: numbers from `data_problems`) | Decision | Why |
+|---|---------|------------------------|----------|-----|
+| 1 | **Wrong dates** | TODO rows picked up outside Jan–Feb 2026 (late December, early March); TODO rows of the February file picked up on 31 January; TODO row of the January file picked up on 1 February | Raw keeps every row of both files (so it matches the control numbers). Staging keeps a trip if its pickup date is in the period, whatever file it came in, and assigns it to the day it was picked up. | A trip belongs to the day it happened, not to the file it was published in. Rows outside the period belong to another package's months. |
+| 2 | **No trip ID** | TODO keys (vendor, pickup, drop-off, 2 zones) have more than one row; almost all are a pair with the same amounts, one with a minus sign, that adds up to 0 | `trip_key` = md5 of the five columns. Rows identical in every column are counted once. The other rows of a key are corrections of that trip: we **add their amounts up** into one trip. | The negative row is a refund/dispute of the positive one (mostly payment types 4 Dispute, 2 Cash, 3 No charge). Adding up gives what the trip really earned; picking one of the rows would count a refunded trip as revenue. |
+| 3 | **Negative amounts, 0 miles, ending before starting** | TODO rows with a negative total, TODO with 0 miles, TODO ending before they start | After adding up, trips with a total ≤ 0 are removed (refunded, or a refund without its trip), and trips that end before they start are removed. 0-mile and very short trips **stay** for trips and revenue but get `is_valid_for_speed = false` (speed only counts trips of 1 min–3 h at 1–80 mph). | A 0-mile trip was still paid for, so dropping it would undercount trips and revenue; but its speed is meaningless and would distort the speed answer. |
+| 4 | **passenger_count missing** | TODO % of rows; **all** of them have `payment_type = 0` (Flex Fare), and `RatecodeID`, `store_and_fwd_flag`, `congestion_surcharge` and `Airport_fee` are empty too | Keep these trips; leave `passenger_count` empty (flag `is_passenger_count_missing`); never guess a number. | They are real, paid trips (normal fares and distances): deleting them would remove TODO % of all trips and every Flex Fare trip. None of our questions needs the passenger count. |
+| 5 | **tip_amount not recorded for every payment type** | the data dictionary: *"automatically populated for credit card tips. Cash tips are not included."* TODO card rows have a tip, TODO cash rows do | Tips are only averaged over **credit card trips** (`is_tip_recorded`), and as a share of the fare. | Cash trips have a tip of 0 in the data even when the rider tipped: including them would make every average tip too low, and differently low in each hour depending on how many people pay cash. |
+
+Other decisions: raw timestamps have no time zone (New York wall-clock time); BigQuery stores them as
+`TIMESTAMP`, so they show as UTC. Staging turns them back into `DATETIME` with the same wall-clock time, so
+they line up with the weather, which we ask for in New York time.
+
+## 8. Results
+
+TODO: replace each placeholder with a screenshot from your own run (save them in `docs/images/`).
+
+| What | Screenshot |
+|------|------------|
+| Airflow grid after the backfill (28 green runs) | `docs/images/airflow-grid.png` |
+| `dbt test` / `dbt build` output: `PASS=…` | `docs/images/dbt-test.png` |
+| dbt docs lineage graph | `docs/images/dbt-lineage.png` |
+| Metabase dashboard | `docs/images/dashboard.png` |
+| Control numbers (`dbt show --select control_numbers`) | `docs/images/control-numbers.png` |
+
+**Control numbers.** After the backfill, `dbt show --select control_numbers` must show 3,724,889 and
+3,399,866 rows per file and 7,124,745 rows in the period. TODO: paste our output here.
+
+## 9. Answers to our questions
+
+TODO: fill in from `dbt show --select answers --limit 100` ([`analyses/answers.sql`](dbt/nyc_taxi/analyses/answers.sql))
+and the dashboard. Every number must come from our own tables.
+
+**Main question.**
+
+| Storm | Snow (cm) | Trips vs normal | Speed vs normal | Revenue vs normal | Days to get back to normal |
+|-------|-----------|-----------------|-----------------|-------------------|-----------------------------|
+| 25 January | TODO | TODO % | TODO % | TODO % | TODO |
+| 22–23 February | TODO | TODO % | TODO % | TODO % | TODO |
+
+TODO: 3–4 sentences: what happened on the storm day(s), which hours were hit hardest (dashboard chart 5),
+and how the recovery went.
+
+**Question 2 (boroughs).** TODO: which borough loses the most trips in heavy snow, by how much, compared with
+the same weekday and hour.
+
+**Question 3 (tips).** TODO: card tip as a % of the fare when snowing vs not, at the same hours.
+
+## 10. Known limitations
+
+- **Storm 2 is near the end of our data.** The 22–23 February storm left snow on the ground until
+  28 February, our last day. If no day after it is back within 10 %, `days_to_recover` stays empty: we can
+  only say "not within the data".
+- **One weather point for the whole city.** Central Park's weather is used for all five boroughs and
+  Newark; snowfall in Staten Island or at JFK can differ.
+- **The baseline is small.** Each weekday has only about 6 normal days in two months, and early January is
+  still a holiday period. One unusual normal day moves the baseline.
+- **"Normal" is a choice.** The 10 % threshold and the 7-day storm window are our decisions (dbt vars).
+  Another threshold gives another number of recovery days.
+- **Corrections that arrive later.** A refund row has the same pickup time as its trip, so it always lands
+  on the same day and is added up in the same run. If a provider ever sent a refund for an old trip after
+  that day had run, the trip would drop out of staging but stay in `fact_trips` with its old amount, because a merge
+  updates and inserts but never deletes. `dbt build --full-refresh` rebuilds everything from raw and fixes it.
+- **Speed is the speed of the taxis that drove.** Fewer trips in a storm can mean emptier roads, so a
+  higher speed does not mean that driving was easier.
+
+## 11. Sources, including code from the internet and AI tools
+
+- NYC Taxi & Limousine Commission, trip record data and the yellow taxi data dictionary (5 November 2026).
+- Open-Meteo Historical Weather API, https://open-meteo.com/en/docs/historical-weather-api.
+- Course material, https://github.com/oktavianidewi/uc-de-material: the Airflow Docker Compose file
+  (week-9), the Airflow + dbt Dockerfile and the BashOperator dbt pattern (week-11), the Metabase
+  service (week-14). Our versions are adapted from them.
+- Apache Airflow, dbt (dbt-bigquery) and Metabase documentation (incremental models, `incremental_predicates`,
+  Metabase REST API).
+- **AI tools:** TODO: list every tool and what you used it for. For example: Claude (Anthropic) via Claude
+  Code was used to scaffold the repository structure, Docker setup, loaders, dbt models and README; the
+  group reviewed, ran and changed the code, and every number in this README comes from our own tables.

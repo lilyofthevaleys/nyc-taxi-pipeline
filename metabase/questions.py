@@ -1,0 +1,125 @@
+"""The dashboard's questions: plain SQL on the marts. {marts} becomes e.g. nyc_taxi_marts.
+
+position = (row, col, width, height) on Metabase's 24-column dashboard grid.
+"""
+
+DASHBOARD_NAME = "NYC Taxi - Snowstorms 2026 (package 2)"
+
+QUESTIONS = [
+    {
+        "name": "1. Storm summary: trips, speed, revenue and recovery",
+        "description": "One row per storm, compared with the same weekday on normal days.",
+        "display": "table",
+        "position": (0, 0, 24, 4),
+        "sql": """
+select
+  storm_name                       as storm,
+  snowfall_cm                      as snow_cm,
+  trips_on_storm_days              as trips,
+  baseline_trips                   as normal_trips,
+  trips_vs_baseline_pct            as trips_pct,
+  speed_vs_baseline_pct            as speed_pct,
+  revenue_vs_baseline_pct          as revenue_pct,
+  first_normal_date,
+  days_to_recover
+from `{marts}.mart_storm_summary`
+order by storm_id
+""",
+    },
+    {
+        "name": "2. Trips per day vs the same weekday on normal days",
+        "display": "line",
+        "position": (4, 0, 12, 7),
+        "visualization_settings": {
+            "graph.dimensions": ["date_key"],
+            "graph.metrics": ["trips", "baseline_trips"],
+        },
+        "sql": """
+select date_key, trips, baseline_trips
+from `{marts}.mart_storm_daily`
+order by date_key
+""",
+    },
+    {
+        "name": "3. Snowfall per day (cm)",
+        "display": "bar",
+        "position": (4, 12, 12, 7),
+        "visualization_settings": {
+            "graph.dimensions": ["date_key"],
+            "graph.metrics": ["snowfall_cm"],
+        },
+        "sql": """
+select date_key, snowfall_cm
+from `{marts}.mart_storm_daily`
+order by date_key
+""",
+    },
+    {
+        "name": "4. Trips, speed and revenue vs normal (%)",
+        "description": "0 = the same as the average of the same weekday on normal days.",
+        "display": "line",
+        "position": (11, 0, 24, 7),
+        "visualization_settings": {
+            "graph.dimensions": ["date_key"],
+            "graph.metrics": ["trips_pct", "speed_pct", "revenue_pct"],
+        },
+        "sql": """
+select
+  date_key,
+  trips_vs_baseline_pct   as trips_pct,
+  speed_vs_baseline_pct   as speed_pct,
+  revenue_vs_baseline_pct as revenue_pct
+from `{marts}.mart_storm_daily`
+order by date_key
+""",
+    },
+    {
+        "name": "5. Hour by hour around the storms: trips vs the same weekday and hour (%)",
+        "display": "line",
+        "position": (18, 0, 24, 7),
+        "visualization_settings": {
+            "graph.dimensions": ["pickup_hour"],
+            "graph.metrics": ["trips_pct", "snowfall_cm"],
+        },
+        "sql": """
+select pickup_hour, trips_vs_baseline_pct as trips_pct, snowfall_cm
+from `{marts}.mart_storm_hourly`
+where storm_window_id is not null
+order by pickup_hour
+""",
+    },
+    {
+        "name": "6. Q2: trips lost per borough while it snows (%)",
+        "description": "Snowing hours vs the same weekday and hour on normal, dry days.",
+        "display": "bar",
+        "position": (25, 0, 12, 7),
+        "visualization_settings": {
+            "graph.dimensions": ["pickup_borough", "snow_intensity"],
+            "graph.metrics": ["trips_pct"],
+        },
+        "sql": """
+select pickup_borough, snow_intensity, trips_vs_baseline_pct as trips_pct
+from `{marts}.mart_borough_snow`
+where pickup_borough != 'EWR'
+order by pickup_borough, snow_intensity
+""",
+    },
+    {
+        "name": "7. Q3: card tip as % of the fare, by hour, snowing vs not",
+        "description": "Credit card trips only: tips are not recorded for cash.",
+        "display": "line",
+        "position": (25, 12, 12, 7),
+        "visualization_settings": {
+            "graph.dimensions": ["hour_of_day", "weather"],
+            "graph.metrics": ["tip_pct_of_fare"],
+        },
+        "sql": """
+select
+  hour_of_day,
+  if(is_snowing, 'snowing', 'not snowing') as weather,
+  tip_pct_of_fare
+from `{marts}.mart_tips_by_snow`
+order by hour_of_day, weather
+""",
+    },
+]

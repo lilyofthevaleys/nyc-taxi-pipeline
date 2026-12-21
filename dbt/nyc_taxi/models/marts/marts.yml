@@ -1,0 +1,159 @@
+version: 2
+
+# Star schema: fact_trips in the middle, dim_date, dim_zone, dim_weather_hour and
+# dim_payment_type around it. Tests on the incremental tables only look at the days this run
+# rebuilt (config: where).
+
+models:
+  # --- dimensions --------------------------------------------------------------
+  - name: dim_date
+    description: One row per day of January-February 2026, with holidays and storm days.
+    columns:
+      - name: date_key
+        data_tests: [unique, not_null]
+      - name: day_of_week
+        description: 1 = Monday ... 7 = Sunday
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7]
+                quote: false
+
+  - name: dim_zone
+    description: One row per taxi zone (265). Used for both the pickup and the drop-off zone.
+    columns:
+      - name: zone_key
+        data_tests: [unique, not_null]
+      - name: borough
+        data_tests: [not_null]
+
+  - name: dim_weather_hour
+    description: >
+      One row per hour of weather at Central Park (the second source). fact_trips links to it
+      through the hour of the pickup.
+    columns:
+      - name: weather_hour_key
+        data_tests: [unique, not_null]
+      - name: snow_intensity
+        description: "0 none, 1 light (< 0.5 cm/h), 2 moderate (0.5 to 1.5 cm/h), 3 heavy (>= 1.5 cm/h)"
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["0 none", "1 light", "2 moderate", "3 heavy"]
+
+  - name: dim_payment_type
+    description: One row per payment type code of the data dictionary.
+    columns:
+      - name: payment_type_key
+        data_tests: [unique, not_null]
+
+  # --- fact --------------------------------------------------------------------
+  - name: fact_trips
+    description: >
+      Grain: one row per trip. Incremental (merge on trip_key), partitioned by pickup_date.
+    columns:
+      - name: trip_key
+        data_tests:
+          - unique:
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+          - not_null:
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: pickup_date
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: weather_hour_key
+        description: the pickup time rounded down to the hour
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_weather_hour')
+                field: weather_hour_key
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: pickup_zone_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_zone')
+                field: zone_key
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: dropoff_zone_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_zone')
+                field: zone_key
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: payment_type_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_payment_type')
+                field: payment_type_key
+              config:
+                where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+      - name: total_amount
+        description: what the trip earned after its corrections (always above 0)
+      - name: speed_mph
+        description: empty when the trip isn't valid for speed (see stg_yellow_trips)
+
+  # --- serving: aggregate and marts ----------------------------------------------
+  - name: agg_trips_hourly
+    description: >
+      Grain: pickup hour x pickup borough. Every mart reads this small table instead of the
+      trips. Incremental: a daily run replaces its own days.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "trips > 0 and revenue > 0 and speed_trips <= trips and card_trips <= trips"
+          config:
+            where: "pickup_date between date('{{ var('from_date') }}') and date('{{ var('to_date') }}')"
+
+  - name: mart_storm_daily
+    description: >
+      Main question. One row per day: trips, speed, revenue and weather, each compared with
+      the same weekday on normal days (not a holiday, not within 7 days after a storm).
+    columns:
+      - name: date_key
+        data_tests: [unique, not_null]
+      - name: trips_vs_baseline_pct
+        description: percent above (+) or below (-) the average of the same weekday on normal days
+      - name: is_normal_day
+        description: trips, speed and revenue are all within 10 % of the same-weekday baseline
+
+  - name: mart_storm_summary
+    description: Main question, answered. One row per storm.
+    columns:
+      - name: storm_id
+        data_tests: [unique, not_null]
+      - name: days_to_recover
+        description: >
+          days from the last storm day to the first normal day after it; empty when that
+          didn't happen before the end of the data
+
+  - name: mart_storm_hourly
+    description: >
+      One row per hour: trips and speed compared with the same weekday and the same hour on
+      normal days.
+    columns:
+      - name: pickup_hour
+        data_tests: [unique, not_null]
+
+  - name: mart_borough_snow
+    description: >
+      Our question 2. One row per borough and snow intensity: trips in snowing hours compared
+      with the same weekday and hour on normal, dry days.
+
+  - name: mart_tips_by_snow
+    description: >
+      Our question 3. Tip as a percent of the fare, credit card trips only, per hour of the day,
+      snowing vs not snowing.
