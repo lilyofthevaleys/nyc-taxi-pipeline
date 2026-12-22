@@ -1,4 +1,4 @@
-"""The dashboard's questions: plain SQL on the marts. {marts} becomes e.g. nyc_taxi_marts.
+"""The dashboard's questions: plain SQL on the marts. {marts} becomes the dataset from BQ_DATASET.
 
 position = (row, col, width, height) on Metabase's 24-column dashboard grid.
 """

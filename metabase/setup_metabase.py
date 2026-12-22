@@ -77,15 +77,13 @@ def find(items, name: str):
     return None
 
 
-def ensure_marts_dataset(marts_dataset: str) -> None:
-    """Metabase refuses a BigQuery connection whose dataset filter matches nothing, so create
-    the (still empty) marts dataset now; dbt fills it on the first Airflow run."""
-    from google.cloud import bigquery
+def ensure_dataset() -> None:
+    """Metabase refuses a BigQuery connection whose dataset filter matches nothing. A shared
+    project already has the dataset; in your own project, create it (still empty) now."""
+    sys.path.insert(0, "/opt/project")
+    from ingestion import bq
 
-    project = os.environ["GCP_PROJECT_ID"]
-    dataset = bigquery.Dataset(f"{project}.{marts_dataset}")
-    dataset.location = os.environ.get("BQ_LOCATION", "asia-southeast2")
-    bigquery.Client(project=project).create_dataset(dataset, exists_ok=True)
+    bq.ensure_dataset(bq.client())
 
 
 def bigquery_database(session: requests.Session, marts_dataset: str) -> int:
@@ -99,14 +97,15 @@ def bigquery_database(session: requests.Session, marts_dataset: str) -> int:
     key_path = Path(os.environ["GOOGLE_APPLICATION_CREDENTIALS"])
     if not key_path.exists():
         raise RuntimeError(f"no service account key at {key_path}: see keys/README.md")
-    ensure_marts_dataset(marts_dataset)
+    ensure_dataset()
     database = api(session, "POST", "/database", json={
         "engine": "bigquery-cloud-sdk",
         "name": DATABASE_NAME,
         "details": {
             "project-id": os.environ["GCP_PROJECT_ID"],
             "service-account-json": key_path.read_text(),
-            # only show the marts in Metabase's data browser
+            # "Only these...": with "All", Metabase also tries other datasets in a shared
+            # project, gets Access Denied and shows no tables at all
             "dataset-filters-type": "inclusion",
             "dataset-filters-patterns": marts_dataset,
         },
@@ -176,7 +175,7 @@ def dashboard(session: requests.Session, collection_id: int, card_ids: list[tupl
 
 
 def main() -> None:
-    marts = f"{os.environ.get('BQ_DATASET', 'nyc_taxi')}_marts"
+    marts = os.environ.get("BQ_DATASET", "nyc_taxi")
     session = requests.Session()
     wait_until_ready(session)
     create_admin_if_needed(session)

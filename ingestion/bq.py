@@ -16,13 +16,18 @@ def client() -> bigquery.Client:
 
 
 def table_id(table: str) -> str:
-    return f"{config.project_id()}.{config.raw_dataset()}.{table}"
+    return f"{config.project_id()}.{config.dataset()}.{table}"
 
 
-def ensure_raw_dataset(bq: bigquery.Client) -> None:
-    dataset = bigquery.Dataset(f"{config.project_id()}.{config.raw_dataset()}")
-    dataset.location = config.location()
-    bq.create_dataset(dataset, exists_ok=True)
+def ensure_dataset(bq: bigquery.Client) -> None:
+    """Use the dataset if it exists (a shared project gives you one); create it only in your own project."""
+    name = f"{config.project_id()}.{config.dataset()}"
+    try:
+        bq.get_dataset(name)
+    except NotFound:
+        dataset = bigquery.Dataset(name)
+        dataset.location = config.location()
+        bq.create_dataset(dataset, exists_ok=True)
 
 
 def table_exists(bq: bigquery.Client, table: str) -> bool:

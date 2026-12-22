@@ -32,15 +32,11 @@ vars:
   snow_moderate_cm_per_hour: 0.5
   snow_heavy_cm_per_hour: 1.5
 
-seeds:
-  nyc_taxi:
-    +schema: seeds
 
+# No +schema anywhere: every seed, view and table goes into the one dataset from BQ_DATASET.
 models:
   nyc_taxi:
     staging:
-      +schema: staging
       +materialized: view
     marts:
-      +schema: marts
       +materialized: table

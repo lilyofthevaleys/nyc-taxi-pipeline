@@ -35,7 +35,8 @@ x-airflow-common: &airflow-common
     # dbt: project, profile and key, all inside the container
     DBT_PROJECT_DIR: /opt/project/dbt/nyc_taxi
     DBT_PROFILES_DIR: /opt/project/dbt/nyc_taxi
-    GOOGLE_APPLICATION_CREDENTIALS: /opt/project/keys/service-account.json
+    # the key file in keys/; set GCP_KEY_FILE in .env if yours has another name (e.g. alp_g2.json)
+    GOOGLE_APPLICATION_CREDENTIALS: /opt/project/keys/${GCP_KEY_FILE:-service-account.json}
     DBT_USE_COLORS: "false"
     PYTHONWARNINGS: ignore::FutureWarning
     # the downloaded Parquet files are kept in a Docker volume, never in git

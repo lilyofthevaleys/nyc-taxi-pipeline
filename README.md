@@ -33,9 +33,9 @@ flowchart LR
     end
 
     subgraph bq[BigQuery]
-        RAW[(nyc_taxi_raw<br/>raw, as received)]
-        STG[(nyc_taxi_staging<br/>clean, typed, tested)]
-        MART[(nyc_taxi_marts<br/>star schema + marts)]
+        RAW[(raw_* tables<br/>raw, as received)]
+        STG[(stg_* views<br/>clean, typed, tested)]
+        MART[(dim_*, fact_*, agg_*, mart_*<br/>star schema + marts)]
     end
 
     MB[Metabase in Docker<br/>dashboard]
@@ -52,7 +52,7 @@ flowchart LR
 | Stage | What we built | Tool | Where |
 |-------|---------------|------|-------|
 | 1. Source and ingestion | trips (Parquet), zones (CSV), weather (API), one day at a time | Python, Airflow | [`ingestion/`](ingestion), [`dags/nyc_taxi_pipeline.py`](dags/nyc_taxi_pipeline.py) |
-| 2. Storage: raw | raw tables exactly as received, plus `_source_file`, `_pickup_date`, `_loaded_at`; trips partitioned by pickup date | BigQuery | dataset `nyc_taxi_raw` |
+| 2. Storage: raw | raw tables exactly as received, plus `_source_file`, `_pickup_date`, `_loaded_at`; trips partitioned by pickup date | BigQuery | tables `raw_*` in the dataset from `BQ_DATASET` |
 | 3. Transformation | cleaned, typed and tested staging models; the five data problems | dbt | [`dbt/nyc_taxi/models/staging/`](dbt/nyc_taxi/models/staging) |
 | 4. Serving | star schema with incremental `fact_trips`, 4 dimensions, 1 aggregate, 5 marts | dbt | [`dbt/nyc_taxi/models/marts/`](dbt/nyc_taxi/models/marts) |
 | 5. Orchestration | one Dag for the whole day, daily schedule, backfill of February | Airflow | [`dags/`](dags) |
@@ -157,22 +157,25 @@ erDiagram
 ## 5. How to run it, from `git clone` to the dashboard
 
 **You need:** Docker Desktop with at least 6 GB of memory for Docker (Settings → Resources), git, and a
-Google Cloud project with **billing linked** (incremental models and `DELETE` don't work without it).
+Google Cloud project with **billing linked** (incremental models and `DELETE` don't work without it), or a
+dataset in your lecturer's shared project. Every table (raw, staging, marts) goes into **one dataset**, the one in
+`BQ_DATASET`: the raw tables are named `raw_*`, the staging views `stg_*`, the star schema `dim_*` and `fact_*`.
 
 1. **Clone**
    ```bash
    git clone <this repository's URL>
    cd nyc-taxi-pipeline
    ```
-2. **Service account key.** In your Google Cloud project create a service account with the roles
-   **BigQuery Data Editor** and **BigQuery Job User**, create a JSON key, and save it as
-   **`keys/service-account.json`** (details in [`keys/README.md`](keys/README.md)). This folder is in
-   `.gitignore`.
+2. **Service account key.** Put the JSON key in **`keys/`** (details in [`keys/README.md`](keys/README.md)).
+   This folder is in `.gitignore`. In your own project, create a service account with the roles
+   **BigQuery Data Editor** and **BigQuery Job User** and save its key as `keys/service-account.json`. With a key
+   from your lecturer (e.g. `alp_g2.json`), keep its name and set `GCP_KEY_FILE` in step 3.
 3. **Settings**
    ```bash
    cp .env.example .env
    ```
-   Open `.env` and change **`GCP_PROJECT_ID`** to your project ID. Everything else can stay. If you want
+   Open `.env` and set **`GCP_PROJECT_ID`** (your project ID), **`BQ_DATASET`** (the dataset for every
+   table) and **`GCP_KEY_FILE`** (the key's file name in `keys/`). Everything else can stay. If you want
    another region, change `BQ_LOCATION` (default `asia-southeast2`). On Linux also set `AIRFLOW_UID` to the
    output of `id -u`.
 4. **Start everything**
@@ -217,6 +220,8 @@ Google Cloud project with **billing linked** (incremental models and `DELETE` do
 | `metabase-setup` exited with an error about the key | the key wasn't in `keys/` yet: add it, then `docker compose up -d metabase-setup` |
 | a task fails with `GCP_PROJECT_ID is not set` | `.env` is missing or still has `your-gcp-project-id`; fix it, then `docker compose up -d` |
 | `dbt debug` fails with `Access Denied` | the service account is missing one of the two roles |
+| `Access Denied` after changing `.env` | Docker reads `.env` only when it creates the containers: `docker compose up -d --force-recreate`; also check `GCP_PROJECT_ID`, `BQ_DATASET` and `GCP_KEY_FILE` |
+| `Custom quota exceeded` | a shared project's daily query limit; it resets at midnight Pacific Time (15:00 in Jakarta). Avoid `--full-refresh` and `select *` |
 | `Billing has not been enabled` / DML not allowed | link billing to the project (Google Cloud Console → Billing) |
 | Airflow containers keep restarting | give Docker more memory (Settings → Resources, at least 6 GB) |
 

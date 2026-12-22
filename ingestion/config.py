@@ -45,10 +45,12 @@ WEATHER_HOURLY_VARIABLES = [
 HTTP_TIMEOUT_SECONDS = 120
 
 # --- raw table names ---------------------------------------------------------
-TRIPS_TABLE = "yellow_trips"
-ZONES_TABLE = "taxi_zones"
-WEATHER_TABLE = "weather_hourly"
-MANIFEST_TABLE = "load_manifest"
+# every table lives in the one dataset from BQ_DATASET (raw, staging and marts together),
+# so the raw tables carry a raw_ prefix
+TRIPS_TABLE = "raw_yellow_trips"
+ZONES_TABLE = "raw_taxi_zones"
+WEATHER_TABLE = "raw_weather_hourly"
+MANIFEST_TABLE = "raw_load_manifest"
 
 
 def taxi_file_name(month: str) -> str:
@@ -68,8 +70,9 @@ def location() -> str:
     return os.environ.get("BQ_LOCATION", "asia-southeast2")
 
 
-def raw_dataset() -> str:
-    return os.environ.get("BQ_RAW_DATASET", "nyc_taxi_raw")
+def dataset() -> str:
+    """The one dataset that holds every table: raw, staging and marts."""
+    return os.environ.get("BQ_DATASET", "nyc_taxi")
 
 
 def data_dir() -> Path:

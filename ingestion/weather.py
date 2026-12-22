@@ -92,7 +92,7 @@ def check(rows: list[dict], start: date, end: date) -> None:
 
 def load(bq: bigquery.Client, start: date, end: date) -> int:
     """Load the weather for start..end (both included). Returns the number of rows."""
-    bqh.ensure_raw_dataset(bq)
+    bqh.ensure_dataset(bq)
     payload = fetch(start, end)
     rows = to_rows(payload, bqh.now_utc())
     check(rows, start, end)

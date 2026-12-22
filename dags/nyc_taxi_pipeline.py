@@ -124,18 +124,18 @@ with DAG(
         from ingestion import bq, config
 
         client = bq.client()
-        project, raw = config.project_id(), config.raw_dataset()
-        marts = f"{os.environ.get('BQ_DATASET', 'nyc_taxi')}_marts"
+        project, dataset = config.project_id(), config.dataset()
+        trips, fact = f"{project}.{dataset}.{config.TRIPS_TABLE}", f"{project}.{dataset}.fact_trips"
         row = bq.query(
             client,
             f"""
             select
-              (select count(*) from `{project}.{raw}.yellow_trips`) as raw_rows_total,
-              (select count(*) from `{project}.{raw}.yellow_trips`
+              (select count(*) from `{trips}`) as raw_rows_total,
+              (select count(*) from `{trips}`
                  where _pickup_date between @start and @end) as raw_rows_in_period,
-              (select count(*) from `{project}.{raw}.yellow_trips` where _pickup_date = @day) as raw_rows_day,
-              (select count(*) from `{project}.{marts}.fact_trips`) as fact_rows_total,
-              (select count(*) from `{project}.{marts}.fact_trips` where pickup_date = @day) as fact_rows_day
+              (select count(*) from `{trips}` where _pickup_date = @day) as raw_rows_day,
+              (select count(*) from `{fact}`) as fact_rows_total,
+              (select count(*) from `{fact}` where pickup_date = @day) as fact_rows_day
             """,
             {"start": config.PERIOD_START, "end": config.PERIOD_END, "day": date.fromisoformat(ds)},
         )[0]

@@ -159,7 +159,7 @@ def first_month_is_loaded(bq: bigquery.Client) -> bool:
 
 def load_first_month(bq: bigquery.Client) -> int:
     """Load the whole first file. Returns the number of rows loaded."""
-    bqh.ensure_raw_dataset(bq)
+    bqh.ensure_dataset(bq)
     path = download(config.FIRST_MONTH)
     file_name = path.name
     loaded_at = bqh.now_utc()
@@ -196,7 +196,7 @@ def load_day(bq: bigquery.Client, day: date) -> dict:
     if not first <= day < next_first:
         raise ValueError(f"{day} is not in {month}: the daily load only covers the second month")
 
-    bqh.ensure_raw_dataset(bq)
+    bqh.ensure_dataset(bq)
     path = download(month)
     file_name = path.name
 

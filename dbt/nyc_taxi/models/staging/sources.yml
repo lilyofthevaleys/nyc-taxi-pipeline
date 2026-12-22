@@ -2,11 +2,14 @@ version: 2
 
 sources:
   - name: raw
-    description: Raw tables, exactly as received. Loaded by the Airflow Dag (ingestion/*.py).
+    description: >
+      Raw tables, exactly as received, named raw_* in the same dataset as everything else.
+      Loaded by the Airflow Dag (ingestion/*.py).
     database: "{{ env_var('GCP_PROJECT_ID') }}"
-    schema: "{{ env_var('BQ_RAW_DATASET', 'nyc_taxi_raw') }}"
+    schema: "{{ env_var('BQ_DATASET', 'nyc_taxi') }}"
     tables:
       - name: yellow_trips
+        identifier: raw_yellow_trips
         description: >
           Every row of yellow_tripdata_2026-01.parquet and yellow_tripdata_2026-02.parquet,
           columns unchanged, plus _source_file, _pickup_date and _loaded_at.
@@ -20,6 +23,7 @@ sources:
             data_tests: [not_null]
 
       - name: weather_hourly
+        identifier: raw_weather_hourly
         description: >
           Open-Meteo archive, one row per hour for Central Park (40.7794, -73.9692),
           New York time. `time` is the text the API sent.
@@ -28,10 +32,12 @@ sources:
             data_tests: [not_null]
 
       - name: taxi_zones
+        identifier: raw_taxi_zones
         description: taxi_zone_lookup.csv, 265 rows.
         columns:
           - name: LocationID
             data_tests: [unique, not_null]
 
       - name: load_manifest
+        identifier: raw_load_manifest
         description: One row per load, with the rows received and the rows found in BigQuery after the load.

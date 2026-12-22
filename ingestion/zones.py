@@ -24,7 +24,7 @@ SCHEMA = [
 
 
 def load(bq: bigquery.Client) -> int:
-    bqh.ensure_raw_dataset(bq)
+    bqh.ensure_dataset(bq)
     response = requests.get(config.ZONES_URL, timeout=config.HTTP_TIMEOUT_SECONDS)
     response.raise_for_status()
 
