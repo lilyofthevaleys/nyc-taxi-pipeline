@@ -87,28 +87,38 @@ def ensure_dataset() -> None:
 
 
 def bigquery_database(session: requests.Session, marts_dataset: str) -> int:
+    key_path = Path(os.environ["GOOGLE_APPLICATION_CREDENTIALS"])
+    if not key_path.exists():
+        raise RuntimeError(f"no service account key at {key_path}: see keys/README.md")
+    details = {
+        "project-id": os.environ["GCP_PROJECT_ID"],
+        "service-account-json": key_path.read_text(),
+        # "Only these...": with "All", Metabase also tries other datasets in a shared
+        # project, gets Access Denied and shows no tables at all
+        "dataset-filters-type": "inclusion",
+        "dataset-filters-patterns": marts_dataset,
+    }
+
     databases = api(session, "GET", "/database")
     databases = databases.get("data", databases) if isinstance(databases, dict) else databases
     existing = find(databases, DATABASE_NAME)
     if existing:
-        print(f"database: already connected (id {existing['id']})")
+        current = api(session, "GET", f"/database/{existing['id']}").get("details", {})
+        if (current.get("project-id") == details["project-id"]
+                and current.get("dataset-filters-patterns") == marts_dataset):
+            print(f"database: already connected (id {existing['id']})")
+            return existing["id"]
+        # .env now names another project or dataset (e.g. the lecturer's shared project)
+        ensure_dataset()
+        api(session, "PUT", f"/database/{existing['id']}", json={"details": details})
+        print(f"database: reconnected to {details['project-id']}.{marts_dataset} (id {existing['id']})")
         return existing["id"]
 
-    key_path = Path(os.environ["GOOGLE_APPLICATION_CREDENTIALS"])
-    if not key_path.exists():
-        raise RuntimeError(f"no service account key at {key_path}: see keys/README.md")
     ensure_dataset()
     database = api(session, "POST", "/database", json={
         "engine": "bigquery-cloud-sdk",
         "name": DATABASE_NAME,
-        "details": {
-            "project-id": os.environ["GCP_PROJECT_ID"],
-            "service-account-json": key_path.read_text(),
-            # "Only these...": with "All", Metabase also tries other datasets in a shared
-            # project, gets Access Denied and shows no tables at all
-            "dataset-filters-type": "inclusion",
-            "dataset-filters-patterns": marts_dataset,
-        },
+        "details": details,
     })
     print(f"database: connected to BigQuery (id {database['id']})")
     return database["id"]

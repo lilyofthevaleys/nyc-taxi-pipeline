@@ -3,13 +3,12 @@
 **Data Engineering final project (ALP), Universitas Ciputra, 2026/1**
 **Package 2:** January–February 2026, second source **B. Hourly weather** (Open-Meteo)
 
-| Member | Student ID | Main part |
-|--------|------------|-----------|
-| TODO name | TODO | TODO e.g. ingestion and Airflow |
-| TODO name | TODO | TODO e.g. staging and data problems |
-| TODO name | TODO | TODO e.g. star schema and marts |
-| TODO name | TODO | TODO e.g. dashboard and answers |
-| TODO name | TODO | TODO |
+| Member | GitHub | Main part |
+|--------|--------|-----------|
+| Charlene Athena | [@lilyofthevaleys](https://github.com/lilyofthevaleys) | README, ingestion loaders, dbt staging models, data-problem analysis |
+| Putu Diahloka Mahaputri | [@diahloka](https://github.com/diahloka) | To confirm with the group |
+| Cecilia Leo | [@leocecil](https://github.com/leocecil) | To confirm with the group |
+| Ethan Cannavaro Lauda | [@HimawariNIJI](https://github.com/HimawariNIJI) | To confirm with the group |
 
 ---
 
@@ -163,7 +162,7 @@ dataset in your lecturer's shared project. Every table (raw, staging, marts) goe
 
 1. **Clone**
    ```bash
-   git clone <this repository's URL>
+   git clone https://github.com/lilyofthevaleys/nyc-taxi-pipeline.git
    cd nyc-taxi-pipeline
    ```
 2. **Service account key.** Put the JSON key in **`keys/`** (details in [`keys/README.md`](keys/README.md)).
@@ -237,11 +236,9 @@ docker compose exec airflow-scheduler airflow backfill create --dag-id nyc_taxi_
 ```
 Or in the UI: **Trigger** → **Backfill**, from 2026-02-01 to 2026-02-28, max active runs 1.
 
-**Run one day again:** in the grid, click the run (e.g. 2026-02-15), **Clear** → keep *downstream* → confirm.
-Or from the shell:
-```bash
-docker compose exec airflow-scheduler airflow dags test nyc_taxi_pipeline 2026-02-15
-```
+**Run one day again:** open the DAG's **Runs** tab, select the backfill run (for example,
+2026-02-15), choose **Clear** for the whole run, and confirm. Wait for the run to return to **success**
+before comparing the counts below.
 
 **Why running a day twice gives the same tables**
 
@@ -261,6 +258,19 @@ docker compose exec airflow-scheduler bash -c \
   "cd /opt/project/dbt/nyc_taxi && dbt show --select rerun_check --vars \"{check_date: '2026-02-15'}\""
 ```
 
+**Verified rerun.** We cleared the existing 15 February Airflow run and ran
+`dbt show --select rerun_check` before and after it returned to success. All seven counts matched.
+
+| Table or partition | Before | After |
+|--------------------|-------:|------:|
+| Raw taxi rows | 7,124,755 | 7,124,755 |
+| Raw taxi rows on 15 February | 113,601 | 113,601 |
+| Cleaned staging rows | 6,996,449 | 6,996,449 |
+| Trip fact rows | 6,996,449 | 6,996,449 |
+| Trip fact rows on 15 February | 112,052 | 112,052 |
+| Hourly aggregate rows | 9,026 | 9,026 |
+| Raw hourly weather rows | 1,416 | 1,416 |
+
 **What a daily run reads.** The trip tables are partitioned by pickup date, and each run passes
 `from_date` (the day before) and `to_date` (the day) to dbt. Staging, the fact and the aggregate only read
 and replace those two days; the marts read only the small aggregate. Why the day before: the February file
@@ -273,13 +283,13 @@ All counts below are from our own raw table: `dbt show --select data_problems --
 ([`analyses/data_problems.sql`](dbt/nyc_taxi/analyses/data_problems.sql)). The code is in
 [`stg_yellow_trips.sql`](dbt/nyc_taxi/models/staging/stg_yellow_trips.sql); each decision is commented there.
 
-| # | Problem | What we found (TODO: numbers from `data_problems`) | Decision | Why |
+| # | Problem | What we found (numbers from `data_problems`, our own raw table) | Decision | Why |
 |---|---------|------------------------|----------|-----|
-| 1 | **Wrong dates** | TODO rows picked up outside Jan–Feb 2026 (late December, early March); TODO rows of the February file picked up on 31 January; TODO row of the January file picked up on 1 February | Raw keeps every row of both files (so it matches the control numbers). Staging keeps a trip if its pickup date is in the period, whatever file it came in, and assigns it to the day it was picked up. | A trip belongs to the day it happened, not to the file it was published in. Rows outside the period belong to another package's months. |
-| 2 | **No trip ID** | TODO keys (vendor, pickup, drop-off, 2 zones) have more than one row; almost all are a pair with the same amounts, one with a minus sign, that adds up to 0 | `trip_key` = md5 of the five columns. Rows identical in every column are counted once. The other rows of a key are corrections of that trip: we **add their amounts up** into one trip. | The negative row is a refund/dispute of the positive one (mostly payment types 4 Dispute, 2 Cash, 3 No charge). Adding up gives what the trip really earned; picking one of the rows would count a refunded trip as revenue. |
-| 3 | **Negative amounts, 0 miles, ending before starting** | TODO rows with a negative total, TODO with 0 miles, TODO ending before they start | After adding up, trips with a total ≤ 0 are removed (refunded, or a refund without its trip), and trips that end before they start are removed. 0-mile and very short trips **stay** for trips and revenue but get `is_valid_for_speed = false` (speed only counts trips of 1 min–3 h at 1–80 mph). | A 0-mile trip was still paid for, so dropping it would undercount trips and revenue; but its speed is meaningless and would distort the speed answer. |
-| 4 | **passenger_count missing** | TODO % of rows; **all** of them have `payment_type = 0` (Flex Fare), and `RatecodeID`, `store_and_fwd_flag`, `congestion_surcharge` and `Airport_fee` are empty too | Keep these trips; leave `passenger_count` empty (flag `is_passenger_count_missing`); never guess a number. | They are real, paid trips (normal fares and distances): deleting them would remove TODO % of all trips and every Flex Fare trip. None of our questions needs the passenger count. |
-| 5 | **tip_amount not recorded for every payment type** | the data dictionary: *"automatically populated for credit card tips. Cash tips are not included."* TODO card rows have a tip, TODO cash rows do | Tips are only averaged over **credit card trips** (`is_tip_recorded`), and as a share of the fare. | Cash trips have a tip of 0 in the data even when the rider tipped: including them would make every average tip too low, and differently low in each hour depending on how many people pay cash. |
+| 1 | **Wrong dates** | 10 rows picked up outside Jan–Feb 2026 (late December, early March); 12 rows of the February file picked up in January (mostly 31 January); 1 row of the January file picked up on 1 February | Raw keeps every row of both files (so it matches the control numbers). Staging keeps a trip if its pickup date is in the period, whatever file it came in, and assigns it to the day it was picked up. | A trip belongs to the day it happened, not to the file it was published in. Rows outside the period belong to another package's months. |
+| 2 | **No trip ID** | 60,107 keys (vendor, pickup, drop-off, 2 zones) have more than one row; 60,070 are a pair with the same amounts, one with a minus sign, that adds up to 0; 17 keys have no negative row | `trip_key` = md5 of the five columns. Rows identical in every column are counted once. The other rows of a key are corrections of that trip: we **add their amounts up** into one trip. | The negative row is a refund/dispute of the positive one (mostly payment types 4 Dispute, 2 Cash, 3 No charge). Adding up gives what the trip really earned; picking one of the rows would count a refunded trip as revenue. |
+| 3 | **Negative amounts, 0 miles, ending before starting** | 67,275 rows with a negative total, 248,988 rows with 0 miles, 3 rows that end before they start | After adding up, trips with a total ≤ 0 are removed (refunded, or a refund without its trip), and trips that end before they start are removed. 0-mile and very short trips **stay** for trips and revenue but get `is_valid_for_speed = false` (speed only counts trips of 1 min–3 h at 1–80 mph). | A 0-mile trip was still paid for, so dropping it would undercount trips and revenue; but its speed is meaningless and would distort the speed answer. |
+| 4 | **passenger_count missing** | 2,111,375 rows (29.6 % of the period) — **all** of them have `payment_type = 0` (Flex Fare), and `RatecodeID`, `store_and_fwd_flag`, `congestion_surcharge` and `Airport_fee` are empty too | Keep these trips; leave `passenger_count` empty (flag `is_passenger_count_missing`); never guess a number. | They are real, paid trips (normal fares and distances): deleting them would remove 29.6 % of all trips and every Flex Fare trip. None of our questions needs the passenger count. |
+| 5 | **tip_amount not recorded for every payment type** | the data dictionary: *"automatically populated for credit card tips. Cash tips are not included."* 3,896,075 card rows have a tip; only 40 cash rows do | Tips are only averaged over **credit card trips** (`is_tip_recorded`), and as a share of the fare. | Cash trips have a tip of 0 in the data even when the rider tipped: including them would make every average tip too low, and differently low in each hour depending on how many people pay cash. |
 
 Other decisions: raw timestamps have no time zone (New York wall-clock time); BigQuery stores them as
 `TIMESTAMP`, so they show as UTC. Staging turns them back into `DATETIME` with the same wall-clock time, so
@@ -287,38 +297,60 @@ they line up with the weather, which we ask for in New York time.
 
 ## 8. Results
 
-TODO: replace each placeholder with a screenshot from your own run (save them in `docs/images/`).
+| Evidence | Capture from our run |
+|----------|----------------------|
+| Airflow grid after the February backfill | [Airflow grid](docs/images/airflow-grid.png) |
+| dbt data tests | [51 passed](docs/images/dbt-test.png) |
+| dbt docs lineage graph | [Lineage graph](docs/images/dbt-lineage.png) |
+| Metabase storm dashboard | [Dashboard](docs/images/dashboard.png) |
+| Raw data control counts | [BigQuery-backed dbt output](docs/images/control-numbers.png) |
 
-| What | Screenshot |
-|------|------------|
-| Airflow grid after the backfill (28 green runs) | `docs/images/airflow-grid.png` |
-| `dbt test` / `dbt build` output: `PASS=…` | `docs/images/dbt-test.png` |
-| dbt docs lineage graph | `docs/images/dbt-lineage.png` |
-| Metabase dashboard | `docs/images/dashboard.png` |
-| Control numbers (`dbt show --select control_numbers`) | `docs/images/control-numbers.png` |
+**Control numbers.** Our BigQuery counts from `dbt show --select control_numbers` match all three
+assignment controls. The files contain 7,124,755 raw rows in total. Ten have pickup dates outside
+January–February. Trips published in the other month’s file still count in the period when their
+pickup date is in January or February.
 
-**Control numbers.** After the backfill, `dbt show --select control_numbers` must show 3,724,889 and
-3,399,866 rows per file and 7,124,745 rows in the period. TODO: paste our output here.
+| check | our rows | control number |
+|-------|----------|----------------|
+| rows in `yellow_tripdata_2026-02.parquet` | 3,399,866 | 3,399,866 |
+| rows in `yellow_tripdata_2026-01.parquet` | 3,724,889 | 3,724,889 |
+| rows with a pickup date in Jan–Feb 2026 | 7,124,745 | 7,124,745 |
+
+After cleaning, `fact_trips` holds 6,996,449 trips (from 7,124,745 raw rows in the period).
 
 ## 9. Answers to our questions
 
-TODO: fill in from `dbt show --select answers --limit 100` ([`analyses/answers.sql`](dbt/nyc_taxi/analyses/answers.sql))
-and the dashboard. Every number must come from our own tables.
+All numbers below come from `dbt show --select answers --limit 100` ([`analyses/answers.sql`](dbt/nyc_taxi/analyses/answers.sql))
+and the dashboard, i.e. from our own tables.
 
 **Main question.**
 
 | Storm | Snow (cm) | Trips vs normal | Speed vs normal | Revenue vs normal | Days to get back to normal |
 |-------|-----------|-----------------|-----------------|-------------------|-----------------------------|
-| 25 January | TODO | TODO % | TODO % | TODO % | TODO |
-| 22–23 February | TODO | TODO % | TODO % | TODO % | TODO |
+| 25 January | 19.7 | −60.7 % | −13.1 % | −60.7 % | 6 (first normal day 31 January) |
+| 22–23 February | 22.1 | −49.7 % | +9.2 % | −51.6 % | 2 (first normal day 25 February) |
 
-TODO: 3–4 sentences: what happened on the storm day(s), which hours were hit hardest (dashboard chart 5),
-and how the recovery went.
+Both storms cut taxi trips sharply, and the January storm took longer to recover. On 25 January the storm day lost 60.7 % of trips, revenue fell by the same amount, and
+taxis were 13.1 % slower than on a normal Sunday; the worst hours were the early afternoon and evening
+(13:00 −77.4 %, 17:00 −79.3 %, 18:00 −77.9 %), when snowfall was heaviest. The city then took six days to come
+back within 10 % of normal (31 January). The February storm spread its damage over two days: 22 February
+bottomed out at −80.2 % (23:00) and −77.7 % (21:00), and the morning after, 23 February, was even emptier at
+−93.9 % (07:00) and −93.8 % (08:00) — the worst single hours of the whole period, with 48 cm of snow on the
+ground. Yet traffic was back to normal just two days later (25 February), and average speed during the storm
+was actually 9.2 % *higher* than normal among trips that qualified for the speed metric.
 
-**Question 2 (boroughs).** TODO: which borough loses the most trips in heavy snow, by how much, compared with
-the same weekday and hour.
+**Question 2 (boroughs).** In heavy snow (the 9 heaviest snowing hours), Manhattan loses the most taxi trips
+of the five boroughs, both in absolute numbers and relative to the same weekday and hour: −81.4 %, ahead of
+Brooklyn (−75.8 %), Queens (−75.5 %), the Bronx (−72.3 %) and Staten Island (−68.0 %). The only complete
+shutdown is the Newark airport zone (EWR): −100.0 % in heavy snow — no yellow taxi picks up there at all while
+it snows hard. In light snow the picture is milder and even positive in Staten Island (+22.0 %, whose very
+small baseline makes it jump around), while airport-adjacent Queens is already at −23.8 %.
 
-**Question 3 (tips).** TODO: card tip as a % of the fare when snowing vs not, at the same hours.
+**Question 3 (tips).** Riders who pay by card tip a slightly bigger share of the fare while it snows: 21.50 %
+of the fare over 191,080 snowing-hour card trips, vs 21.13 % over 4,109,415 dry-hour card trips.
+These pooled ratios differ by 0.37 percentage points. The dashboard compares snowing and dry trips
+within each pickup hour. The results describe the observed trips and may reflect differences in where
+people travelled, which trips they took, or how much they paid.
 
 ## 10. Known limitations
 
@@ -347,6 +379,8 @@ the same weekday and hour.
   service (week-14). Our versions are adapted from them.
 - Apache Airflow, dbt (dbt-bigquery) and Metabase documentation (incremental models, `incremental_predicates`,
   Metabase REST API).
-- **AI tools:** TODO: list every tool and what you used it for. For example: Claude (Anthropic) via Claude
-  Code was used to scaffold the repository structure, Docker setup, loaders, dbt models and README; the
-  group reviewed, ran and changed the code, and every number in this README comes from our own tables.
+- **AI tools:** Claude (Anthropic) via Claude Code was used to scaffold the repository structure, Docker
+  setup, ingestion loaders, dbt models, Metabase setup script and README; the group reviewed, ran and
+  changed the code, and every number in this README comes from our own tables (the control numbers in
+  section 8 are checked against the assignment's published control counts). OpenAI Codex resumed
+  the work, verified the backfill and dbt results, and updated the documentation and screenshot script.
