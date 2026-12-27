@@ -90,6 +90,19 @@ def check(rows: list[dict], start: date, end: date) -> None:
         raise RuntimeError(f"weather {start}..{end}: no values yet for {missing[:5]} ...")
 
 
+def is_loaded(bq: bigquery.Client, start: date, end: date) -> bool:
+    """True when every hour of start..end is already in the raw weather table."""
+    if not bqh.table_exists(bq, config.WEATHER_TABLE):
+        return False
+    rows = bqh.query(
+        bq,
+        f"select count(distinct time) as n from `{bqh.table_id(config.WEATHER_TABLE)}` "
+        "where _weather_date between @start and @end",
+        {"start": start, "end": end},
+    )
+    return rows[0]["n"] == expected_hours(start, end)
+
+
 def load(bq: bigquery.Client, start: date, end: date) -> int:
     """Load the weather for start..end (both included). Returns the number of rows."""
     bqh.ensure_dataset(bq)

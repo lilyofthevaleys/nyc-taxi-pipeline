@@ -87,13 +87,20 @@ with DAG(
         from ingestion import bq, config, taxi, weather
 
         client = bq.client()
-        if taxi.first_month_is_loaded(client):
+        first, next_first = taxi.month_bounds(config.FIRST_MONTH)
+        last = next_first - timedelta(days=1)
+
+        # check both sources: a run can fail after the taxi file but before the weather
+        taxi_loaded = taxi.first_month_is_loaded(client)
+        weather_loaded = weather.is_loaded(client, first, last)
+        if taxi_loaded and weather_loaded:
             print("January is already loaded: nothing to do")
             return (date.fromisoformat(ds) - timedelta(days=1)).isoformat()
 
-        first, next_first = taxi.month_bounds(config.FIRST_MONTH)
-        taxi.load_first_month(client)
-        weather.load(client, first, next_first - timedelta(days=1))
+        if not taxi_loaded:
+            taxi.load_first_month(client)
+        if not weather_loaded:
+            weather.load(client, first, last)
         # dbt must now build the whole period, not only this run's days
         return config.PERIOD_START.isoformat()
 

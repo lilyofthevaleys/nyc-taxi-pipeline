@@ -5,10 +5,10 @@
 
 | Member | GitHub | Main part |
 |--------|--------|-----------|
-| Charlene Athena | [@lilyofthevaleys](https://github.com/lilyofthevaleys) | README, ingestion loaders, dbt staging models, data-problem analysis |
-| Putu Diahloka Mahaputri | [@diahloka](https://github.com/diahloka) | To confirm with the group |
-| Cecilia Leo | [@leocecil](https://github.com/leocecil) | To confirm with the group |
-| Ethan Cannavaro Lauda | [@HimawariNIJI](https://github.com/HimawariNIJI) | To confirm with the group |
+| Charlene Athena | [@lilyofthevaleys](https://github.com/lilyofthevaleys) | Dashboard, README, checks before submission |
+| Putu Diahloka Mahaputri | [@diahloka](https://github.com/diahloka) | Ingestion, raw layer, dbt staging |
+| Cecilia Leo | [@leocecil](https://github.com/leocecil) | Marts, incremental models, Airflow DAG, backfill |
+| Ethan Cannavaro Lauda | [@HimawariNIJI](https://github.com/HimawariNIJI) | Group setup, Docker foundation |
 
 ---
 
@@ -33,7 +33,7 @@ flowchart LR
 
     subgraph bq[BigQuery]
         RAW[(raw_* tables<br/>raw, as received)]
-        STG[(stg_* views<br/>clean, typed, tested)]
+        STG[(stg_* models<br/>clean, typed, tested)]
         MART[(dim_*, fact_*, agg_*, mart_*<br/>star schema + marts)]
     end
 
@@ -158,7 +158,7 @@ erDiagram
 **You need:** Docker Desktop with at least 6 GB of memory for Docker (Settings → Resources), git, and a
 Google Cloud project with **billing linked** (incremental models and `DELETE` don't work without it), or a
 dataset in your lecturer's shared project. Every table (raw, staging, marts) goes into **one dataset**, the one in
-`BQ_DATASET`: the raw tables are named `raw_*`, the staging views `stg_*`, the star schema `dim_*` and `fact_*`.
+`BQ_DATASET`: the raw tables are named `raw_*`, the staging models `stg_*`, the star schema `dim_*` and `fact_*`.
 
 1. **Clone**
    ```bash
@@ -291,6 +291,9 @@ All counts below are from our own raw table: `dbt show --select data_problems --
 | 4 | **passenger_count missing** | 2,111,375 rows (29.6 % of the period) — **all** of them have `payment_type = 0` (Flex Fare), and `RatecodeID`, `store_and_fwd_flag`, `congestion_surcharge` and `Airport_fee` are empty too | Keep these trips; leave `passenger_count` empty (flag `is_passenger_count_missing`); never guess a number. | They are real, paid trips (normal fares and distances): deleting them would remove 29.6 % of all trips and every Flex Fare trip. None of our questions needs the passenger count. |
 | 5 | **tip_amount not recorded for every payment type** | the data dictionary: *"automatically populated for credit card tips. Cash tips are not included."* 3,896,075 card rows have a tip; only 40 cash rows do | Tips are only averaged over **credit card trips** (`is_tip_recorded`), and as a share of the fare. | Cash trips have a tip of 0 in the data even when the rider tipped: including them would make every average tip too low, and differently low in each hour depending on how many people pay cash. |
 
+The 17 keys without a negative row are also added up into one trip each. Some may be two separate trips
+or a near-duplicate record; we accept this because it affects only 17 of about 7 million trips.
+
 Other decisions: raw timestamps have no time zone (New York wall-clock time); BigQuery stores them as
 `TIMESTAMP`, so they show as UTC. Staging turns them back into `DATETIME` with the same wall-clock time, so
 they line up with the weather, which we ask for in New York time.
@@ -348,8 +351,8 @@ small baseline makes it jump around), while airport-adjacent Queens is already a
 
 **Question 3 (tips).** Riders who pay by card tip a slightly bigger share of the fare while it snows: 21.50 %
 of the fare over 191,080 snowing-hour card trips, vs 21.13 % over 4,109,415 dry-hour card trips.
-These pooled ratios differ by 0.37 percentage points. The dashboard compares snowing and dry trips
-within each pickup hour. The results describe the observed trips and may reflect differences in where
+These pooled ratios mix different hours of the day. Comparing the same hours (both sides weighted by the
+snowing-hour card trips), the share is 21.57 % while snowing vs 20.90 % when dry, a difference of +0.67 points. The results describe the observed trips and may reflect differences in where
 people travelled, which trips they took, or how much they paid.
 
 ## 10. Known limitations
@@ -384,3 +387,4 @@ people travelled, which trips they took, or how much they paid.
   changed the code, and every number in this README comes from our own tables (the control numbers in
   section 8 are checked against the assignment's published control counts). OpenAI Codex resumed
   the work, verified the backfill and dbt results, and updated the documentation and screenshot script.
+  Claude (chat) was later used to review the project and suggest fixes.
