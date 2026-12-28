@@ -321,6 +321,11 @@ pickup date is in January or February.
 
 After cleaning, `fact_trips` holds 6,996,449 trips (from 7,124,745 raw rows in the period).
 
+**Airflow grid: all 28 February runs succeeded.** Run from a fresh clone on a second laptop
+into an empty dataset on 28 December 2026, 15:25–16:21 (Jakarta time).
+
+![Airflow grid with 28 successful backfill runs](docs/images/airflow-grid.png)
+
 ## 9. Answers to our questions
 
 All numbers below come from `dbt show --select answers --limit 100` ([`analyses/answers.sql`](dbt/nyc_taxi/analyses/answers.sql))
