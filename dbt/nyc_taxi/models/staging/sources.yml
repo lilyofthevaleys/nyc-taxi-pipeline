@@ -6,7 +6,7 @@ sources:
       Raw tables, exactly as received, named raw_* in the same dataset as everything else.
       Loaded by the Airflow Dag (ingestion/*.py).
     database: "{{ env_var('GCP_PROJECT_ID') }}"
-    schema: "{{ env_var('BQ_DATASET', 'nyc_taxi') }}"
+    schema: "{{ env_var('BQ_DATASET') }}"
     tables:
       - name: yellow_trips
         identifier: raw_yellow_trips

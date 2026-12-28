@@ -67,12 +67,18 @@ def project_id() -> str:
 
 
 def location() -> str:
-    return os.environ.get("BQ_LOCATION", "asia-southeast2")
+    value = os.environ.get("BQ_LOCATION", "")
+    if not value:
+        raise RuntimeError("BQ_LOCATION is not set: copy .env.example to .env and fill it in")
+    return value
 
 
 def dataset() -> str:
     """The one dataset that holds every table: raw, staging and marts."""
-    return os.environ.get("BQ_DATASET", "nyc_taxi")
+    value = os.environ.get("BQ_DATASET", "")
+    if not value or value == "your_dataset":
+        raise RuntimeError("BQ_DATASET is not set: copy .env.example to .env and fill it in")
+    return value
 
 
 def data_dir() -> Path:

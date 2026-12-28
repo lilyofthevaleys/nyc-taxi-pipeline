@@ -7,8 +7,8 @@ nyc_taxi:
       method: service-account
       keyfile: "{{ env_var('GOOGLE_APPLICATION_CREDENTIALS') }}"
       project: "{{ env_var('GCP_PROJECT_ID') }}"
-      dataset: "{{ env_var('BQ_DATASET', 'nyc_taxi') }}"
-      location: "{{ env_var('BQ_LOCATION', 'asia-southeast2') }}"
+      dataset: "{{ env_var('BQ_DATASET') }}"
+      location: "{{ env_var('BQ_LOCATION') }}"
       threads: 4
       priority: interactive
       job_execution_timeout_seconds: 900

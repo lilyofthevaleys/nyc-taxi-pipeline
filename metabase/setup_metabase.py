@@ -185,7 +185,7 @@ def dashboard(session: requests.Session, collection_id: int, card_ids: list[tupl
 
 
 def main() -> None:
-    marts = os.environ.get("BQ_DATASET", "nyc_taxi")
+    marts = os.environ["BQ_DATASET"]
     session = requests.Session()
     wait_until_ready(session)
     create_admin_if_needed(session)
