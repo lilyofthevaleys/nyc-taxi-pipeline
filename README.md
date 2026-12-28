@@ -160,6 +160,15 @@ Google Cloud project with **billing linked** (incremental models and `DELETE` do
 dataset in your lecturer's shared project. Every table (raw, staging, marts) goes into **one dataset**, the one in
 `BQ_DATASET`: the raw tables are named `raw_*`, the staging models `stg_*`, the star schema `dim_*` and `fact_*`.
 
+**Windows:** with WSL 2, Docker's memory limit is set in `%UserProfile%\.wslconfig`, not in Settings:
+```ini
+[wsl2]
+memory=6GB
+swap=6GB
+```
+Run `wsl --shutdown` and start Docker Desktop again. On a laptop with 8 GB of RAM, `memory=5GB` worked
+with Metabase stopped during the backfill (`docker compose stop metabase`, then `start` afterwards).
+
 1. **Clone**
    ```bash
    git clone https://github.com/lilyofthevaleys/nyc-taxi-pipeline.git
@@ -175,7 +184,7 @@ dataset in your lecturer's shared project. Every table (raw, staging, marts) goe
    ```
    Open `.env` and set **`GCP_PROJECT_ID`** (your project ID), **`BQ_DATASET`** (the dataset for every
    table) and **`GCP_KEY_FILE`** (the key's file name in `keys/`). Everything else can stay. If you want
-   another region, change `BQ_LOCATION` (default `asia-southeast2`). On Linux also set `AIRFLOW_UID` to the
+   another region, change `BQ_LOCATION` (`.env.example` uses `asia-southeast2`). On Linux also set `AIRFLOW_UID` to the
    output of `id -u`.
 4. **Start everything**
    ```bash
@@ -183,7 +192,7 @@ dataset in your lecturer's shared project. Every table (raw, staging, marts) goe
    ```
    The first build takes 3–5 minutes. Then check that the services are running:
    ```bash
-   docker compose ps
+   docker compose ps -a
    ```
    `airflow-db`, `metabase-db`, `metabase` and the three Airflow services must be `(healthy)`;
    `airflow-init` and `metabase-setup` run once and exit (`Exited (0)`). `docker compose logs metabase-setup`
@@ -217,12 +226,13 @@ dataset in your lecturer's shared project. Every table (raw, staging, marts) goe
 | Symptom | Fix |
 |---------|-----|
 | `metabase-setup` exited with an error about the key | the key wasn't in `keys/` yet: add it, then `docker compose up -d metabase-setup` |
-| a task fails with `GCP_PROJECT_ID is not set` | `.env` is missing or still has `your-gcp-project-id`; fix it, then `docker compose up -d` |
+| a task fails with `GCP_PROJECT_ID`, `BQ_DATASET` or `BQ_LOCATION is not set` | `.env` is missing, or the value is empty or still the example one; fix it, then `docker compose up -d` |
 | `dbt debug` fails with `Access Denied` | the service account is missing one of the two roles |
 | `Access Denied` after changing `.env` | Docker reads `.env` only when it creates the containers: `docker compose up -d --force-recreate`; also check `GCP_PROJECT_ID`, `BQ_DATASET` and `GCP_KEY_FILE` |
 | `Custom quota exceeded` | a shared project's daily query limit; it resets at midnight Pacific Time (15:00 in Jakarta). Avoid `--full-refresh` and `select *` |
 | `Billing has not been enabled` / DML not allowed | link billing to the project (Google Cloud Console → Billing) |
-| Airflow containers keep restarting | give Docker more memory (Settings → Resources, at least 6 GB) |
+| Airflow containers keep restarting | give Docker more memory, at least 6 GB (Settings → Resources; on Windows in `.wslconfig`, see above) |
+| `short read` / `unexpected EOF` during `up` | the image download was cut off: run `docker compose pull metabase`, then `docker compose up -d --build` again |
 
 Stop everything with `docker compose down` (add `-v` to also delete Airflow's and Metabase's databases
 and the downloaded files).
@@ -231,8 +241,7 @@ and the downloaded files).
 
 **Backfill February** (one run per day, one at a time):
 ```bash
-docker compose exec airflow-scheduler airflow backfill create --dag-id nyc_taxi_pipeline \
-    --from-date 2026-02-01 --to-date 2026-02-28 --max-active-runs 1
+docker compose exec airflow-scheduler airflow backfill create --dag-id nyc_taxi_pipeline --from-date 2026-02-01 --to-date 2026-02-28 --max-active-runs 1
 ```
 Or in the UI: **Trigger** → **Backfill**, from 2026-02-01 to 2026-02-28, max active runs 1.
 
@@ -254,8 +263,7 @@ before comparing the counts below.
 The `report` task prints the row counts at the end of every run, so you can compare two runs of the same
 day. The same check from the shell, before and after clearing a day:
 ```bash
-docker compose exec airflow-scheduler bash -c \
-  "cd /opt/project/dbt/nyc_taxi && dbt show --select rerun_check --vars \"{check_date: '2026-02-15'}\""
+docker compose exec airflow-scheduler bash -c "cd /opt/project/dbt/nyc_taxi && dbt show --select rerun_check --output json"
 ```
 
 **Verified rerun.** We cleared the existing 15 February Airflow run and ran
@@ -328,7 +336,7 @@ into an empty dataset on 28 December 2026, 15:25–16:21 (Jakarta time).
 
 ## 9. Answers to our questions
 
-All numbers below come from `dbt show --select answers --limit 100` ([`analyses/answers.sql`](dbt/nyc_taxi/analyses/answers.sql))
+All numbers below come from `dbt show --select answers --limit 100 --output json` ([`analyses/answers.sql`](dbt/nyc_taxi/analyses/answers.sql))
 and the dashboard, i.e. from our own tables.
 
 **Main question.**
