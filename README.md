@@ -8,7 +8,7 @@
 | Charlene Athena | [@lilyofthevaleys](https://github.com/lilyofthevaleys) | Dashboard, README, checks before submission |
 | Putu Diahloka Mahaputri | [@diahloka](https://github.com/diahloka) | Ingestion, raw layer, dbt staging |
 | Cecilia Leo | [@leocecil](https://github.com/leocecil) | Marts, incremental models, Airflow DAG, backfill |
-| Ethan Cannavaro Lauda | [@HimawariNIJI](https://github.com/HimawariNIJI) | Group setup, Docker foundation |
+| Ethan Cannavaro Lauda | [@HimawariNIJI](https://github.com/HimawariNIJI) | Fresh-clone reproducibility test, environment configuration, Windows setup docs |
 
 ---
 
@@ -400,4 +400,4 @@ people travelled, which trips they took, or how much they paid.
   changed the code, and every number in this README comes from our own tables (the control numbers in
   section 8 are checked against the assignment's published control counts). OpenAI Codex resumed
   the work, verified the backfill and dbt results, and updated the documentation and screenshot script.
-  Claude (chat) was later used to review the project and suggest fixes.
+  Claude (chat) was later used to review the project and suggest fixes. Claude Code also guided the fresh-clone test on a second laptop and suggested the `.env` configuration change and the Windows notes; Ethan ran the test and applied the changes.
