@@ -55,7 +55,7 @@ flowchart LR
 | 3. Transformation | cleaned, typed and tested staging models; the five data problems | dbt | [`dbt/nyc_taxi/models/staging/`](dbt/nyc_taxi/models/staging) |
 | 4. Serving | star schema with incremental `fact_trips`, 4 dimensions, 1 aggregate, 5 marts | dbt | [`dbt/nyc_taxi/models/marts/`](dbt/nyc_taxi/models/marts) |
 | 5. Orchestration | one Dag for the whole day, daily schedule, backfill of February | Airflow | [`dags/`](dags) |
-| 6. Visualization | dashboard with 7 questions, created automatically | Metabase | [`metabase/`](metabase) |
+| 6. Visualization | dashboard with 8 charts (1–4, 5a, 5b, 6, 7), created automatically | Metabase | [`metabase/`](metabase) |
 
 Airflow, dbt and Metabase all run in Docker ([`docker-compose.yml`](docker-compose.yml)). dbt runs inside the
 Airflow image, in its own virtual environment, as in the week-11 lab.
@@ -148,10 +148,24 @@ erDiagram
 
 - **Grain of `fact_trips`:** one row per trip. Incremental (`merge` on `trip_key`), partitioned by `pickup_date`.
 - **The two sources meet** in `dim_weather_hour`: each trip points to the weather of the hour it was picked up.
-- **Serving layer:** `agg_trips_hourly` (pickup hour × borough) is incremental too; the five marts read only
-  this small table: `mart_storm_daily`, `mart_storm_summary`, `mart_storm_hourly` (main question),
-  `mart_borough_snow` (question 2), `mart_tips_by_snow` (question 3).
 - **Seeds:** `storm_events.csv` (the two storms), `us_holidays.csv`, `payment_types.csv` (data dictionary codes).
+
+### Serving layer: aggregate and five marts
+
+The serving layer is built on top of the star schema. `agg_trips_hourly` groups trips by
+pickup hour and borough. It is also incremental: it uses `insert_overwrite` to replace
+the affected day partitions. The marts read this smaller aggregate instead of repeatedly
+scanning millions of rows in `fact_trips`.
+
+| Mart | Grain / purpose |
+|------|-----------------|
+| `mart_storm_daily` | One row per day. Compares daily trips, revenue and speed with the baseline for the same weekday, and includes snowfall and percentage changes. |
+| `mart_storm_summary` | One row per storm. Summarizes changes in trips, speed and revenue, including the number of days needed to recover. |
+| `mart_storm_hourly` | Hourly comparison with the same weekday and hour on normal days. |
+| `mart_borough_snow` | Compares the reduction in taxi trips across boroughs during snowfall. |
+| `mart_tips_by_snow` | Compares credit-card tips as a share of fare during snowy and dry hours, by hour of day. |
+
+How the baseline and "back to normal" are defined is explained in section 3.
 
 ## 5. How to run it, from `git clone` to the dashboard
 
@@ -239,17 +253,33 @@ and the downloaded files).
 
 ## 6. How to run one day again, and how to backfill
 
-**Backfill February** (one run per day, one at a time):
+### What one Dag run does
+
+```text
+load_first_month >> [load_taxi_day, load_weather_day]
+[load_taxi_zones, load_taxi_day, load_weather_day] >> dbt_seed
+dbt_seed >> build_staging >> build_dimensions >> build_fact_trips >> build_marts >> report
+```
+
+One run handles one February day, taken from Airflow's `{{ ds }}`. `load_first_month` loads January only if
+it is missing. Each `dbt build` step runs the models and their tests, so a failed task or test stops the run.
+A task is retried once, and `max_active_runs=1` keeps two days from writing the same tables together.
+
+### Backfill February
+
+One run per day, one at a time:
 ```bash
 docker compose exec airflow-scheduler airflow backfill create --dag-id nyc_taxi_pipeline --from-date 2026-02-01 --to-date 2026-02-28 --max-active-runs 1
 ```
 Or in the UI: **Trigger** → **Backfill**, from 2026-02-01 to 2026-02-28, max active runs 1.
 
-**Run one day again:** open the DAG's **Runs** tab, select the backfill run (for example,
+### Run one day again
+
+Open the DAG's **Runs** tab, select the backfill run (for example,
 2026-02-15), choose **Clear** for the whole run, and confirm. Wait for the run to return to **success**
 before comparing the counts below.
 
-**Why running a day twice gives the same tables**
+### Why running a day twice gives the same tables
 
 | Step | How it stays idempotent |
 |------|-------------------------|
@@ -260,14 +290,21 @@ before comparing the counts below.
 | `stg_yellow_trips`, `agg_trips_hourly` | `insert_overwrite`: the day's partitions are replaced |
 | `fact_trips` | `merge` on `unique_key='trip_key'`: an existing trip is updated, not added again |
 
-The `report` task prints the row counts at the end of every run, so you can compare two runs of the same
-day. The same check from the shell, before and after clearing a day:
+### Check the result
+
+After all 28 February runs have succeeded, check the control numbers:
+```bash
+docker compose exec airflow-scheduler bash -c "cd /opt/project/dbt/nyc_taxi && dbt show --select control_numbers"
+```
+
+The `report` task prints the row counts at the end of every run. To compare a day before and after running
+it again, run this, clear the run, wait for success, and run it again (it checks 15 February by default):
 ```bash
 docker compose exec airflow-scheduler bash -c "cd /opt/project/dbt/nyc_taxi && dbt show --select rerun_check --output json"
 ```
 
-**Verified rerun.** We cleared the existing 15 February Airflow run and ran
-`dbt show --select rerun_check` before and after it returned to success. All seven counts matched.
+**Verified rerun.** We cleared the existing 15 February Airflow run and ran the check before and after it
+returned to success. All seven counts matched.
 
 | Table or partition | Before | After |
 |--------------------|-------:|------:|
@@ -279,11 +316,28 @@ docker compose exec airflow-scheduler bash -c "cd /opt/project/dbt/nyc_taxi && d
 | Hourly aggregate rows | 9,026 | 9,026 |
 | Raw hourly weather rows | 1,416 | 1,416 |
 
-**What a daily run reads.** The trip tables are partitioned by pickup date, and each run passes
-`from_date` (the day before) and `to_date` (the day) to dbt. Staging, the fact and the aggregate only read
-and replace those two days; the marts read only the small aggregate. Why the day before: the February file
-contains trips picked up on 31 January (late rows). They arrive with the February 1 run, so that run has to
-rebuild 31 January too.
+![Row counts before running 15 February again](docs/images/rerun-before.png)
+
+![Row counts after running 15 February again](docs/images/rerun-after.png)
+
+### Incremental models and what a daily run reads
+
+The trip tables are partitioned by pickup date, and each run passes `from_date` (the day before) and
+`to_date` (the day) to dbt.
+
+- `fact_trips` uses `merge` with `unique_key='trip_key'`: new trips are inserted and matching trips are
+  updated. `incremental_predicates` limits the scan of the target table to the same days.
+- `agg_trips_hourly` uses `insert_overwrite`: it replaces the affected day partitions.
+- The marts are rebuilt from this small aggregate only.
+
+Why the day before: the February file contains trips picked up on 31 January. They arrive with the
+1 February run, so that run has to rebuild 31 January too.
+
+A `merge` never deletes rows. If a loaded trip must be removed from the fact table, run a full refresh. It
+reads much more data, so it is not part of the daily run:
+```bash
+docker compose exec airflow-scheduler bash -c "cd /opt/project/dbt/nyc_taxi && dbt build --full-refresh"
+```
 
 ## 7. Data problems we found, what we decided, and why
 
@@ -308,14 +362,6 @@ they line up with the weather, which we ask for in New York time.
 
 ## 8. Results
 
-| Evidence | Capture from our run |
-|----------|----------------------|
-| Airflow grid after the February backfill | [Airflow grid](docs/images/airflow-grid.png) |
-| dbt data tests | [51 passed](docs/images/dbt-test.png) |
-| dbt docs lineage graph | [Lineage graph](docs/images/dbt-lineage.png) |
-| Metabase storm dashboard | [Dashboard](docs/images/dashboard.png) |
-| Raw data control counts | [BigQuery-backed dbt output](docs/images/control-numbers.png) |
-
 **Control numbers.** Our BigQuery counts from `dbt show --select control_numbers` match all three
 assignment controls. The files contain 7,124,755 raw rows in total. Ten have pickup dates outside
 January–February. Trips published in the other month’s file still count in the period when their
@@ -333,6 +379,22 @@ After cleaning, `fact_trips` holds 6,996,449 trips (from 7,124,745 raw rows in t
 into an empty dataset on 28 December 2026, 15:25–16:21 (Jakarta time).
 
 ![Airflow grid with 28 successful backfill runs](docs/images/airflow-grid.png)
+
+**dbt tests: 51 of 51 passed.**
+
+![dbt test output](docs/images/dbt-test.png)
+
+**dbt docs lineage graph.**
+
+![dbt docs lineage graph](docs/images/dbt-lineage.png)
+
+**Dashboard.**
+
+![Metabase storm dashboard](docs/images/dashboard.png)
+
+**Control numbers from BigQuery.**
+
+![Control numbers output](docs/images/control-numbers.png)
 
 ## 9. Answers to our questions
 
@@ -400,4 +462,4 @@ people travelled, which trips they took, or how much they paid.
   changed the code, and every number in this README comes from our own tables (the control numbers in
   section 8 are checked against the assignment's published control counts). OpenAI Codex resumed
   the work, verified the backfill and dbt results, and updated the documentation and screenshot script.
-  Claude (chat) was later used to review the project and suggest fixes. Claude Code also guided the fresh-clone test on a second laptop and suggested the `.env` configuration change and the Windows notes; Ethan ran the test and applied the changes.
+  Claude (chat) was later used to review the project and suggest fixes. Claude Code also guided the fresh-clone test on a second laptop and suggested the `.env` configuration change and the Windows notes; Ethan ran the test and applied the changes. Claude (chat) also helped reorganize this README and explain the marts and the Dag.
