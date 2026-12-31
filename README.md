@@ -335,6 +335,17 @@ The trip tables are partitioned by pickup date, and each run passes `from_date` 
 Why the day before: the February file contains trips picked up on 31 January. They arrive with the
 1 February run, so that run has to rebuild 31 January too.
 
+**How much one daily run processed.** From the Airflow log of the 15 February rerun, with both months loaded:
+
+| Model | Reads from | Size of that table | Processed by the run | Share |
+|-------|------------|-------------------:|---------------------:|------:|
+| `stg_yellow_trips` | `raw_yellow_trips` | 1,315.6 MiB | 153.8 MiB | 11.7 % |
+| `fact_trips` | `stg_yellow_trips` | 2,196.3 MiB | 143.2 MiB | 6.5 % |
+| `agg_trips_hourly` | `fact_trips` | 2,068.9 MiB | 21.0 MiB | 1.0 % |
+
+The five marts together processed about 1.5 MiB. The processed amount also includes the affected days of the
+target table. dbt tests and the raw loads are not counted.
+
 A `merge` never deletes rows. If a loaded trip must be removed from the fact table, run a full refresh. It
 reads much more data, so it is not part of the daily run:
 ```bash
