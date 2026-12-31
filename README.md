@@ -406,16 +406,19 @@ and the dashboard, i.e. from our own tables.
 | Storm | Snow (cm) | Trips vs normal | Speed vs normal | Revenue vs normal | Days to get back to normal |
 |-------|-----------|-----------------|-----------------|-------------------|-----------------------------|
 | 25 January | 19.7 | −60.7 % | −13.1 % | −60.7 % | 6 (first normal day 31 January) |
-| 22–23 February | 22.1 | −49.7 % | +9.2 % | −51.6 % | 2 (first normal day 25 February) |
+| 22–23 February | 22.0 | −49.7 % | +9.2 % | −51.6 % | 2 (first normal day 25 February) |
 
-Both storms cut taxi trips sharply, and the January storm took longer to recover. On 25 January the storm day lost 60.7 % of trips, revenue fell by the same amount, and
-taxis were 13.1 % slower than on a normal Sunday; the worst hours were the early afternoon and evening
-(13:00 −77.4 %, 17:00 −79.3 %, 18:00 −77.9 %), when snowfall was heaviest. The city then took six days to come
-back within 10 % of normal (31 January). The February storm spread its damage over two days: 22 February
-bottomed out at −80.2 % (23:00) and −77.7 % (21:00), and the morning after, 23 February, was even emptier at
-−93.9 % (07:00) and −93.8 % (08:00) — the worst single hours of the whole period, with 48 cm of snow on the
-ground. Yet traffic was back to normal just two days later (25 February), and average speed during the storm
-was actually 9.2 % *higher* than normal among trips that qualified for the speed metric.
+Both storms cut taxi trips sharply, and the January storm took longer to recover. On 25 January the storm
+day lost 60.7 % of trips, revenue fell by the same amount, and taxis were 13.1 % slower than on a normal
+Sunday. Snowfall was heaviest from 11:00 to 14:00 (up to 2.5 cm per hour). The worst hours for trips were
+13:00 (−77.4 %), 17:00 (−79.3 %) and 18:00 (−77.9 %): trips stayed low after the peak, while about 1 cm per
+hour was still falling and 30 cm of snow lay on the ground. The city then took six days to come back within
+10 % of normal (31 January). The February storm spread its damage over two days: 22 February bottomed out at
+−80.2 % (23:00) and −77.7 % (21:00), and the morning of 23 February was even emptier at −93.9 % (07:00) and
+−93.8 % (08:00), the worst single hours of the whole period. It was still snowing heavily then (1.6 to
+1.9 cm per hour), with about 35 cm of snow on the ground; the depth reached 48 cm that evening. Yet traffic
+was back to normal just two days later (25 February), and average speed during the storm was actually 9.2 %
+*higher* than normal among trips that qualified for the speed metric.
 
 **Question 2 (boroughs).** In heavy snow (the 9 heaviest snowing hours), Manhattan loses the most taxi trips
 of the five boroughs, both in absolute numbers and relative to the same weekday and hour: −81.4 %, ahead of
@@ -432,13 +435,15 @@ people travelled, which trips they took, or how much they paid.
 
 ## 10. Known limitations
 
-- **Storm 2 is near the end of our data.** The 22–23 February storm left snow on the ground until
-  28 February, our last day. If no day after it is back within 10 %, `days_to_recover` stays empty: we can
-  only say "not within the data".
+- **Storm 2 is near the end of our data.** Our data stops on 28 February, five days after the storm, with
+  snow still on the ground. The first normal day was 25 February, but on 27 February revenue was outside the
+  10 % range again (+10.4 %), so we can't tell how stable that recovery was.
 - **One weather point for the whole city.** Central Park's weather is used for all five boroughs and
   Newark; snowfall in Staten Island or at JFK can differ.
-- **The baseline is small.** Each weekday has only about 6 normal days in two months, and early January is
-  still a holiday period. One unusual normal day moves the baseline.
+- **The baseline is small.** Monday has only 4 normal days and Sunday only 5, and those are the weekdays the
+  storms hit; the other weekdays have 6 or 7. Early January is still a holiday period, and 17–18 January
+  (10.1 cm of snow) count as normal days because they are not one of the two storms. One unusual normal day
+  moves the baseline.
 - **"Normal" is a choice.** The 10 % threshold and the 7-day storm window are our decisions (dbt vars).
   Another threshold gives another number of recovery days.
 - **Corrections that arrive later.** A refund row has the same pickup time as its trip, so it always lands
