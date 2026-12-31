@@ -197,7 +197,8 @@ with Metabase stopped during the backfill (`docker compose stop metabase`, then 
    cp .env.example .env
    ```
    Open `.env` and set **`GCP_PROJECT_ID`** (your project ID), **`BQ_DATASET`** (the dataset for every
-   table) and **`GCP_KEY_FILE`** (the key's file name in `keys/`). Everything else can stay. If you want
+   table), **`GCP_KEY_FILE`** (the key's file name in `keys/`) and **`METABASE_ADMIN_PASSWORD`** (any
+   password you choose for the dashboard). Everything else can stay. If you want
    another region, change `BQ_LOCATION` (`.env.example` uses `asia-southeast2`). On Linux also set `AIRFLOW_UID` to the
    output of `id -u`.
 4. **Start everything**
@@ -220,7 +221,7 @@ with Metabase stopped during the backfill (`docker compose stop metabase`, then 
    **unpause** `nyc_taxi_pipeline`, then start the backfill of February (next section). The first run
    also loads all of January, so it takes longer (about 5–10 minutes); the other days take 2–3 minutes each.
 7. **Dashboard:** open Metabase at http://localhost:3000 and log in with `METABASE_ADMIN_EMAIL` /
-   `METABASE_ADMIN_PASSWORD` from `.env` (default `admin@example.com` / `Taxi-Pipeline-2027`).
+   `METABASE_ADMIN_PASSWORD` from `.env` (the password you chose in step 3).
    The dashboard **NYC Taxi - Snowstorms 2026 (package 2)** is in the collection *NYC Taxi pipeline*.
 8. **dbt docs and the lineage graph** (optional):
    ```bash
@@ -240,6 +241,7 @@ with Metabase stopped during the backfill (`docker compose stop metabase`, then 
 | Symptom | Fix |
 |---------|-----|
 | `metabase-setup` exited with an error about the key | the key wasn't in `keys/` yet: add it, then `docker compose up -d metabase-setup` |
+| `metabase-setup` exited with `METABASE_ADMIN_PASSWORD is not set` | choose a password in `.env`, then `docker compose up -d metabase-setup` |
 | a task fails with `GCP_PROJECT_ID`, `BQ_DATASET` or `BQ_LOCATION is not set` | `.env` is missing, or the value is empty or still the example one; fix it, then `docker compose up -d` |
 | `dbt debug` fails with `Access Denied` | the service account is missing one of the two roles |
 | `Access Denied` after changing `.env` | Docker reads `.env` only when it creates the containers: `docker compose up -d --force-recreate`; also check `GCP_PROJECT_ID`, `BQ_DATASET` and `GCP_KEY_FILE` |

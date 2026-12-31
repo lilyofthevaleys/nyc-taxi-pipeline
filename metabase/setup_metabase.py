@@ -22,7 +22,9 @@ from questions import DASHBOARD_NAME, QUESTIONS  # noqa: E402
 
 METABASE_URL = os.environ.get("METABASE_URL", "http://metabase:3000")
 ADMIN_EMAIL = os.environ.get("METABASE_ADMIN_EMAIL", "admin@example.com")
-ADMIN_PASSWORD = os.environ.get("METABASE_ADMIN_PASSWORD", "Taxi-Pipeline-2027")
+ADMIN_PASSWORD = os.environ.get("METABASE_ADMIN_PASSWORD", "")
+if not ADMIN_PASSWORD or ADMIN_PASSWORD == "your-metabase-password":
+    raise RuntimeError("METABASE_ADMIN_PASSWORD is not set: choose a password in .env")
 DATABASE_NAME = "NYC Taxi (BigQuery)"
 COLLECTION_NAME = "NYC Taxi pipeline"
 
