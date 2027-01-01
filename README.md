@@ -5,7 +5,7 @@
 
 | Member | GitHub | Main part |
 |--------|--------|-----------|
-| Charlene Athena | [@lilyofthevaleys](https://github.com/lilyofthevaleys) | Dashboard, README, checks before submission |
+| Charlene Athena | [@lilyofthevaleys](https://github.com/lilyofthevaleys) | Docker setup, dashboard, README, checks before submission |
 | Putu Diahloka Mahaputri | [@diahloka](https://github.com/diahloka) | Ingestion, raw layer, dbt staging |
 | Cecilia Leo | [@leocecil](https://github.com/leocecil) | Marts, incremental models, Airflow DAG, backfill |
 | Ethan Cannavaro Lauda | [@HimawariNIJI](https://github.com/HimawariNIJI) | Fresh-clone reproducibility test, environment configuration, Windows setup docs, recovery days per measure, mart tests |
