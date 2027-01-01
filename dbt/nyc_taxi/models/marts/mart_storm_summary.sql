@@ -3,6 +3,7 @@
 
   days_to_recover: days from the last storm day to the first later day that is normal
   again (trips, speed and revenue all within recovery_threshold_pct of the same weekday).
+  days_to_recover_trips, _speed and _revenue: the same, but for one measure at a time.
   Empty if that didn't happen before the end of the data.
 #}
 
@@ -42,6 +43,12 @@ recovery as (
     select
         s.storm_id,
         min(if(d.is_normal_day, d.date_key, null))   as first_normal_date,
+        min(if(abs(d.trips_vs_baseline_pct) <= {{ var('recovery_threshold_pct') }}, d.date_key, null))
+                                                     as first_normal_trips_date,
+        min(if(abs(d.speed_vs_baseline_pct) <= {{ var('recovery_threshold_pct') }}, d.date_key, null))
+                                                     as first_normal_speed_date,
+        min(if(abs(d.revenue_vs_baseline_pct) <= {{ var('recovery_threshold_pct') }}, d.date_key, null))
+                                                     as first_normal_revenue_date,
         max(d.date_key)                              as last_date_with_data
     from storms as s
     join daily as d
@@ -67,6 +74,9 @@ select
     sd.worst_day_trips_vs_baseline_pct,
     r.first_normal_date,
     date_diff(r.first_normal_date, s.end_date, day)  as days_to_recover,
+    date_diff(r.first_normal_trips_date, s.end_date, day)   as days_to_recover_trips,
+    date_diff(r.first_normal_speed_date, s.end_date, day)   as days_to_recover_speed,
+    date_diff(r.first_normal_revenue_date, s.end_date, day) as days_to_recover_revenue,
     r.last_date_with_data
 from storms as s
 left join storm_days as sd

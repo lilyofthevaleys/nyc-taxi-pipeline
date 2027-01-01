@@ -8,7 +8,7 @@
 | Charlene Athena | [@lilyofthevaleys](https://github.com/lilyofthevaleys) | Dashboard, README, checks before submission |
 | Putu Diahloka Mahaputri | [@diahloka](https://github.com/diahloka) | Ingestion, raw layer, dbt staging |
 | Cecilia Leo | [@leocecil](https://github.com/leocecil) | Marts, incremental models, Airflow DAG, backfill |
-| Ethan Cannavaro Lauda | [@HimawariNIJI](https://github.com/HimawariNIJI) | Fresh-clone reproducibility test, environment configuration, Windows setup docs |
+| Ethan Cannavaro Lauda | [@HimawariNIJI](https://github.com/HimawariNIJI) | Fresh-clone reproducibility test, environment configuration, Windows setup docs, recovery days per measure, mart tests |
 
 ---
 
@@ -296,7 +296,7 @@ before comparing the counts below.
 
 After all 28 February runs have succeeded, check the control numbers:
 ```bash
-docker compose exec airflow-scheduler bash -c "cd /opt/project/dbt/nyc_taxi && dbt show --select control_numbers"
+docker compose exec airflow-scheduler bash -c "cd /opt/project/dbt/nyc_taxi && dbt show --select control_numbers --output json"
 ```
 
 The `report` task prints the row counts at the end of every run. To compare a day before and after running
@@ -393,7 +393,7 @@ into an empty dataset on 28 December 2026, 15:25–16:21 (Jakarta time).
 
 ![Airflow grid with 28 successful backfill runs](docs/images/airflow-grid.png)
 
-**dbt tests: 51 of 51 passed.**
+**dbt tests: 60 of 60 passed.**
 
 ![dbt test output](docs/images/dbt-test.png)
 
@@ -416,17 +416,23 @@ and the dashboard, i.e. from our own tables.
 
 **Main question.**
 
-| Storm | Snow (cm) | Trips vs normal | Speed vs normal | Revenue vs normal | Days to get back to normal |
-|-------|-----------|-----------------|-----------------|-------------------|-----------------------------|
-| 25 January | 19.7 | −60.7 % | −13.1 % | −60.7 % | 6 (first normal day 31 January) |
-| 22–23 February | 22.0 | −49.7 % | +9.2 % | −51.6 % | 2 (first normal day 25 February) |
+| Storm | Snow (cm) | Trips vs normal | Speed vs normal | Revenue vs normal | Days to normal: trips / speed / revenue | Days until all three are normal |
+|-------|-----------|-----------------|-----------------|-------------------|------------------------------------------|---------------------------------|
+| 25 January | 19.7 | −60.7 % | −13.1 % | −60.7 % | 2 / 6 / 6 | 6 (first normal day 31 January) |
+| 22–23 February | 22.0 | −49.7 % | +9.2 % | −51.6 % | 2 / 1 / 2 | 2 (first normal day 25 February) |
 
 Both storms cut taxi trips sharply, and the January storm took longer to recover. On 25 January the storm
 day lost 60.7 % of trips, revenue fell by the same amount, and taxis were 13.1 % slower than on a normal
 Sunday. Snowfall was heaviest from 11:00 to 14:00 (up to 2.5 cm per hour). The worst hours for trips were
 13:00 (−77.4 %), 17:00 (−79.3 %) and 18:00 (−77.9 %): trips stayed low after the peak, while about 1 cm per
-hour was still falling and 30 cm of snow lay on the ground. The city then took six days to come back within
-10 % of normal (31 January). The February storm spread its damage over two days: 22 February bottomed out at
+hour was still falling and 30 cm of snow lay on the ground.
+
+The number of trips was back within 10 % of normal after two days (27 January). Speed took six days: it stayed
+14 to 18 % below normal from 27 to 30 January. Revenue also took six days, but because it was *higher* than
+normal on those days (+20 to +30 %), not lower. All three were normal together for the first time on
+31 January. That recovery was not stable yet: speed was more than 10 % below normal again on 2–5 February.
+
+The February storm spread its damage over two days: 22 February bottomed out at
 −80.2 % (23:00) and −77.7 % (21:00), and the morning of 23 February was even emptier at −93.9 % (07:00) and
 −93.8 % (08:00), the worst single hours of the whole period. It was still snowing heavily then (1.6 to
 1.9 cm per hour), with about 35 cm of snow on the ground; the depth reached 48 cm that evening. Yet traffic
@@ -458,7 +464,8 @@ people travelled, which trips they took, or how much they paid.
   (10.1 cm of snow) count as normal days because they are not one of the two storms. One unusual normal day
   moves the baseline.
 - **"Normal" is a choice.** The 10 % threshold and the 7-day storm window are our decisions (dbt vars).
-  Another threshold gives another number of recovery days.
+  Another threshold gives another number of recovery days. A day more than 10 % *above* normal also
+  counts as not normal.
 - **Corrections that arrive later.** A refund row has the same pickup time as its trip, so it always lands
   on the same day and is added up in the same run. If a provider ever sent a refund for an old trip after
   that day had run, the trip would drop out of staging but stay in `fact_trips` with its old amount, because a merge

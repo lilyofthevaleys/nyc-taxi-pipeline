@@ -132,6 +132,11 @@ models:
 
   - name: mart_storm_summary
     description: Main question, answered. One row per storm.
+    data_tests:
+      # the day all three are normal can't come before the day one of them is
+      - expression_is_true:
+          arguments:
+            expression: "greatest(days_to_recover_trips, days_to_recover_speed, days_to_recover_revenue) <= days_to_recover"
     columns:
       - name: storm_id
         data_tests: [unique, not_null]
@@ -139,6 +144,12 @@ models:
         description: >
           days from the last storm day to the first normal day after it; empty when that
           didn't happen before the end of the data
+      - name: days_to_recover_trips
+        description: the same, but only the number of trips has to be within 10 % of normal
+      - name: days_to_recover_speed
+        description: the same, but only the speed has to be within 10 % of normal
+      - name: days_to_recover_revenue
+        description: the same, but only the revenue has to be within 10 % of normal
 
   - name: mart_storm_hourly
     description: >
@@ -152,8 +163,36 @@ models:
     description: >
       Our question 2. One row per borough and snow intensity: trips in snowing hours compared
       with the same weekday and hour on normal, dry days.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [pickup_borough, snow_intensity]
+      # a borough can't lose more than all of its trips
+      - expression_is_true:
+          arguments:
+            expression: "hours > 0 and trips >= 0 and trips_vs_baseline_pct >= -100"
+    columns:
+      - name: pickup_borough
+        data_tests: [not_null]
+      - name: snow_intensity
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["1 light", "2 moderate", "3 heavy"]
 
   - name: mart_tips_by_snow
     description: >
       Our question 3. Tip as a percent of the fare, credit card trips only, per hour of the day,
       snowing vs not snowing.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [hour_of_day, is_snowing]
+      - expression_is_true:
+          arguments:
+            expression: "hour_of_day between 0 and 23 and card_trips > 0 and tip_pct_of_fare between 0 and 100"
+    columns:
+      - name: hour_of_day
+        data_tests: [not_null]
+      - name: is_snowing
+        data_tests: [not_null]

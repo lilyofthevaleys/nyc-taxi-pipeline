@@ -16,12 +16,13 @@ select
   storm_name                       as storm,
   snowfall_cm                      as snow_cm,
   trips_on_storm_days              as trips,
-  baseline_trips                   as normal_trips,
   trips_vs_baseline_pct            as trips_pct,
   speed_vs_baseline_pct            as speed_pct,
   revenue_vs_baseline_pct          as revenue_pct,
-  first_normal_date,
-  days_to_recover
+  days_to_recover_trips            as days_trips,
+  days_to_recover_speed            as days_speed,
+  days_to_recover_revenue          as days_revenue,
+  days_to_recover                  as days_all_three
 from `{marts}.mart_storm_summary`
 order by storm_id
 """,
@@ -62,6 +63,11 @@ order by date_key
         "visualization_settings": {
             "graph.dimensions": ["date_key"],
             "graph.metrics": ["trips_pct", "speed_pct", "revenue_pct"],
+            "series_settings": {
+                "trips_pct": {"color": "#0072B2"},
+                "speed_pct": {"color": "#E69F00"},
+                "revenue_pct": {"color": "#009E73"},
+            },
         },
         "sql": """
 select

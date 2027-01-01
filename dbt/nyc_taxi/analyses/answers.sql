@@ -18,11 +18,14 @@ with tips_by_hour as (
 select
     'main' as question,
     storm_name as item,
-    format('trips %+.1f%%, speed %+.1f%%, revenue %+.1f%%, worst day %+.1f%%, back to normal after %s day(s) (first normal day %s)',
+    format('trips %+.1f%%, speed %+.1f%%, revenue %+.1f%%, worst day %+.1f%%, back to normal after %s day(s) (first normal day %s); trips alone %s, speed alone %s, revenue alone %s day(s)',
         trips_vs_baseline_pct, speed_vs_baseline_pct, revenue_vs_baseline_pct,
         worst_day_trips_vs_baseline_pct,
         coalesce(cast(days_to_recover as string), 'not within the data'),
-        coalesce(cast(first_normal_date as string), '-')) as answer
+        coalesce(cast(first_normal_date as string), '-'),
+        coalesce(cast(days_to_recover_trips as string), '-'),
+        coalesce(cast(days_to_recover_speed as string), '-'),
+        coalesce(cast(days_to_recover_revenue as string), '-')) as answer
 from {{ ref('mart_storm_summary') }}
 
 union all
